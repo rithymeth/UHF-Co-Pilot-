@@ -1,6 +1,6 @@
 import React from 'react';
 import { BookOpen, Power, Radio } from 'lucide-react';
-import { ROLE_PRESETS, type PresetId, type RolePreset } from '../data/presets';
+import type { RolePreset } from '../data/presets';
 
 export type LinkStatus = 'OFFLINE' | 'CONNECTING' | 'STANDBY' | 'TX' | 'RX';
 
@@ -14,7 +14,6 @@ interface TopBarProps {
   scanlines: boolean;
   onCallsignChange: (value: string) => void;
   onCallsignCommit: () => void;
-  onPresetChange: (presetId: PresetId) => void;
   onToggleConnect: () => void;
   onThemeChange: (theme: 'green' | 'amber') => void;
   onToggleScanlines: () => void;
@@ -31,7 +30,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   scanlines,
   onCallsignChange,
   onCallsignCommit,
-  onPresetChange,
   onToggleConnect,
   onThemeChange,
   onToggleScanlines,
@@ -95,7 +93,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleConnect}
-          disabled={isConnecting}
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold tracking-wider uppercase border transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2"
           style={{
             backgroundColor: isConnected ? 'var(--alert-soft)' : 'var(--phosphor)',
@@ -104,7 +101,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           }}
         >
           <Power className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>{isConnecting ? 'Linking...' : isConnected ? 'Disconnect' : 'Connect Radio'}</span>
+          <span>{isConnecting ? 'Cancel link' : isConnected ? 'Disconnect' : 'Connect Radio'}</span>
         </button>
       </div>
 
@@ -112,7 +109,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="flex flex-wrap xl:flex-nowrap items-center gap-x-3.5 gap-y-2 min-w-0 max-w-full">
         <div className="flex items-baseline gap-1.5 whitespace-nowrap shrink-0">
           <span className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            FREQ
+            NET
           </span>
           <span
             className="font-mono-tabular text-sm font-bold tracking-wider"
@@ -145,7 +142,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             }}
             maxLength={20}
             spellCheck={false}
-            aria-label="Flight Lead Callsign"
+            aria-label="Player callsign"
             className="w-32 px-2 py-1 text-xs font-mono-tabular font-semibold tracking-wider uppercase border focus-visible:outline-2 focus-visible:outline-offset-1"
             style={{
               backgroundColor: 'var(--bg-inset)',
@@ -155,33 +152,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-1.5 min-w-0 max-w-full">
-          <label
-            htmlFor="role-preset-select"
-            className="text-[11px] uppercase tracking-wider whitespace-nowrap shrink-0"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            ROLE
-          </label>
-          <select
-            id="role-preset-select"
-            value={preset.id}
-            onChange={(e) => onPresetChange(e.target.value as PresetId)}
-            aria-label="Role Preset"
-            className="max-w-full min-w-0 px-2 py-1 text-xs font-mono-tabular font-semibold tracking-wide border cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1"
-            style={{
-              backgroundColor: 'var(--bg-inset)',
-              borderColor: 'var(--border-strong)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            {ROLE_PRESETS.map((item) => (
-              <option key={item.id} value={item.id} style={{ backgroundColor: '#0A160E', color: '#E2F8E9' }}>
-                {item.shortLabel}
-              </option>
-            ))}
-          </select>
-        </div>
+        <div className="text-[11px] font-mono-tabular tracking-wider uppercase" style={{color:'var(--text-muted)'}}>STATION / <span style={{color:'var(--phosphor)'}}>{preset.name}</span></div>
       </div>
 
       {/* Zone 3: Brevity Lexicon + CRT Scanlines + Green/Amber Theme Switch */}
