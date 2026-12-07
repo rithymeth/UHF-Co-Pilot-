@@ -88,21 +88,49 @@ export default async function handler(req:IncomingMessage,res:ServerResponse) {
       action=resolveAction(previous,body.actionId,body.text);
     } else throw new Error('Invalid request mode');
   }catch(e){return reply(res,400,{error:e instanceof Error?e.message:'Invalid request'});}
+  const model=process.env.GEMINI_SIM_MODEL?.trim()||'gemini-3.5-flash-lite';
+  const requestId=randomUUID().slice(0,12);
+  const fail=(code:string,message:string,status=502,upstream?:number)=>{
+    // Log only bounded diagnostic codes, never keys, prompts, user text, or raw provider messages.
+    console.warn('simulation_generation_failed', {requestId,code,upstream});
+    return reply(res,status,{error:message+' (Ref: '+requestId+')',code,requestId});
+  };
   try {
     const ai=new GoogleGenAI({apiKey});
-    const model=process.env.GEMINI_SIM_MODEL?.trim()||'gemini-2.5-flash';
     const response=await ai.models.generateContent({
       model,
       contents:JSON.stringify({turn,previous,action}),
-      config:{systemInstruction:directorInstruction(role),responseMimeType:'application/json',responseJsonSchema:SIM_SCHEMA,maxOutputTokens:2400,temperature:0.9}
+      config:{
+        systemInstruction:directorInstruction(role)+' Return at least one cast member and one indicator. For an ongoing episode, provide one to four choices. Keep all fields concise.',
+        responseMimeType:'application/json',
+        responseJsonSchema:SIM_SCHEMA,
+        maxOutputTokens:4096
+      }
     });
-    const state=parseSimulation(JSON.parse(response.text??''));
+    const finish=String(response.candidates?.[0]?.finishReason??'');
+    if(finish==='MAX_TOKENS') return fail('OUTPUT_LIMIT','Gemini reached its output limit. Try generating again.');
+    if(['SAFETY','BLOCKLIST','PROHIBITED_CONTENT','SPII','RECITATION'].includes(finish)||response.promptFeedback?.blockReason) {
+      return fail('CONTENT_BLOCKED','Gemini declined this scene. Try a different fictional action.',422);
+    }
+    let state:SimState;
+    try {
+      state=parseSimulation(JSON.parse(response.text??''));
+    } catch {
+      return fail('INVALID_SCENE','Gemini returned an incomplete or invalid scene. Please retry.');
+    }
     if(turn>=MAX_TURNS-1) {state.ended=true;state.choices=[];}
     const token=seal({sessionId,role,turn,state,expires:Date.now()+TTL},secret);
     const result:SimEnvelope={sessionId,role,turn,state,token,model};
     return reply(res,200,result);
-  }catch{
-    // Do not return SDK errors or credential-bearing request details to the browser.
-    return reply(res,502,{error:'Gemini could not generate a valid scene. Check model access, quota and server configuration, then retry.'});
+  } catch(err) {
+    const candidate=err as {status?:unknown;statusCode?:unknown;code?:unknown}|null;
+    const raw=candidate?.status??candidate?.statusCode??candidate?.code;
+    const n=typeof raw==='number'?raw:typeof raw==='string'&&/^\d{3}$/.test(raw)?Number(raw):0;
+    if(n===429) return fail('QUOTA_LIMIT','Gemini quota or rate limit reached. Check Google AI Studio usage and billing.',429,n);
+    if(n===401||n===403) return fail('KEY_OR_PERMISSION','Gemini rejected the server API key or project permissions. Check Google AI Studio.',502,n);
+    if(n===404) return fail('MODEL_UNAVAILABLE','The configured Gemini model is not available to this API project. Check GEMINI_SIM_MODEL.',502,n);
+    if(n===400) return fail('INVALID_MODEL_REQUEST','Gemini rejected the model request or API configuration. Check the server logs.',502,n);
+    if(n===503||n===504) return fail('PROVIDER_BUSY','Gemini is temporarily unavailable. Try again later.',503,n);
+    return fail('GENERATION_FAILED','Gemini generation failed. Check the server logs using this reference.',502,n||undefined);
   }
 }
