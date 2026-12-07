@@ -1,0 +1,10 @@
+{
+  "name": "UHF Co-Pilot",
+  "description": "Real-time voice-activated tactical wingman and ATC radio comms co-pilot with live screen-share sensor capture and Web Audio UHF DSP.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

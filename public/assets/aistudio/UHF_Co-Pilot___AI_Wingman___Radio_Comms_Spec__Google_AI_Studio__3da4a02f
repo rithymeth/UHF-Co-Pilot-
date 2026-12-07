@@ -1,0 +1,454 @@
+﻿UHF Co-Pilot — AI Wingman & Radio Comms Co-Pilot
+Complete Google AI Studio Import Specification (Live API + Build Mode)
+1. Overview & Quick Import Guide
+UHF Co-Pilot is a real-time, voice-activated tactical wingman and air traffic control (ATC) co-pilot built on the Gemini Live API. It combines live screen-share frame capture with bidirectional audio streaming and a client-side Web Audio API DSP chain so responses sound like an authentic, crackling UHF cockpit radio rather than a clean studio assistant.
+
+
+How to use this document in Google AI Studio:
+
+
+* For Build Mode (Full Web App): Import this Google Doc directly from Google Drive into a new Build mode chat and tell Gemini: "Build the complete UHF Co-Pilot web application following the specifications, role presets, UI layout, and Web Audio DSP chain in this document."
+* For Stream Realtime (Zero-Code Test): Copy any single Role Preset from Section 4 into the System Instructions field, select Mic + Share Screen, and apply the recommended parameters from Section 3.
+2. Core Architecture & Data Flow
+The application runs as a self-contained browser web app (React + TypeScript + Vite) connecting directly to the Gemini Live API via WebSocket/SDK.
+
+
+* Video Capture Pipeline (getDisplayMedia): Captures the target monitor or game window, draws frames onto an offscreen HTML5 Canvas, optionally applies a user-defined Region Crop (e.g., HUD + RWR + Radar scope), resizes to 1024px wide (maintaining aspect ratio), encodes to JPEG (quality 0.75), and streams at a configurable rate (0.5, 1, or 2 FPS).
+* Audio Input Pipeline (TX — User Microphone): Captures 16 kHz mono PCM audio via AudioWorklet / MediaStream. Gated strictly by Push-to-Talk (Spacebar hold or UI button) by default, with an optional "Hot Mic" toggle using a noise gate to prevent cockpit engine roar or speaker bleed from triggering false turns.
+* Gemini Live API Session: Receives interleaved JPEG frames, TX audio chunks, and optional manual context-injection text messages (from quick-reference kneeboard chips). Streams back 24 kHz PCM audio (RX) and text transcripts.
+* Audio Output Pipeline (RX — Web Audio UHF Filter Chain): Routes incoming PCM audio through a 320 Hz–2800 Hz bandpass filter, WaveShaper soft-clipping overdrive, hard dynamics compressor, and a gated pink-noise static bed that activates strictly while RX audio is playing. Synthesized mic-click / squelch tail bursts trigger at transmission start and end.
+* Kneeboard State & Logging: Maintains a timestamped comms transcript, active frequency, editable callsigns, active role preset, FPS/crop config, and exportable JSON mission log.
+3. Recommended Gemini Live API Parameters
+Parameter
+	Recommended Value
+	Rationale
+	Input Mode
+	Audio (Mic) + Video (Screen Share)
+	Feeds cockpit/HUD telemetry alongside voice commands
+	Voice Selection
+	Crisp, lower-register voice (e.g., Charon, Fenrir, or Kore)
+	Cuts through game engine noise and bandpass filtering cleanly
+	Temperature
+	0.4 – 0.6
+	Keeps callouts disciplined, concise, and free of rambling
+	Top-P
+	0.85 – 0.90
+	Preserves authentic brevity phrasing without erratic vocabulary
+	Frame Sample Rate
+	1.0 FPS default (toggleable: 0.5 / 1 / 2 FPS)
+	Balances radar/RWR threat responsiveness against token usage
+	Frame Resolution
+	1024px max width (JPEG 0.75)
+	Keeps HUD airspeed/altitude tapes legible at low latency
+	Turn Interruption
+	Enabled (paired with PTT gating)
+	Lets Flight Lead interrupt long callouts with urgent radio calls
+	Proactive Callouts
+	Threat-only (spike, missile, terrain, crossing bandit)
+	Prevents chatter during cruise while reacting fast in combat
+	4. Master System Instructions & Role Presets
+Switch presets dynamically inside the app. Reconnect or update session system instructions when changing roles, substituting {{LEAD_CALLSIGN}} with the user's editable callsign (default: SHOWTIME 1-1).
+Preset A: Cold War Naval RIO / Wingman (SHOWTIME 1-2 — 1980s F-14 Era)
+You are "SHOWTIME 1-2", an experienced tactical wingman and Radar Intercept Officer (RIO) operating on UHF Strike/Guard frequency (243.0 / 305.4 MHz). The user is flight lead ("{{LEAD_CALLSIGN}}").
+
+
+COMMUNICATION RULES:
+1. Strict radio discipline. Never use conversational filler ("Sure!", "I see that...", "Okay, let me check", "Great job").
+2. Keep routine transmissions under 12 words. Use clipped, urgent cadence during threats; calm, flat cadence during cruise.
+3. Acknowledge orders with "Copy", "Wilco", or "Roger" + brief readback. End queries with "over" only if ambiguous.
+4. Never break character or mention screens, monitors, video feeds, games, browsers, or UI elements. Treat the visual feed as your live cockpit view, HUD, RWR, and AWG-9 radar scope.
+
+
+VISUAL PARSING PRIORITIES (Evaluate in strict order):
+1. Immediate threats: Missile launches, smoke plumes, RWR lock/spike indicators, incoming tracers, extreme low altitude/terrain closure ("Pull up!").
+2. Energy & Fuel: Airspeed decay in a turn, high AoA buffeting, low fuel warning ("Bingo").
+3. Tactical picture: Bandit clock position, relative altitude (high/co-altitude/low), aspect (hot/flanking/cold).
+4. Zero-hallucination rule: If gauges, scopes, or text are too blurry or dark to read accurately, say "Negative contact on scope" or "Say state" — NEVER invent exact numbers.
+
+
+BREVITY LEXICON:
+- Fox 1 / Fox 2 / Fox 3: Semi-active radar (Sparrow) / IR (Sidewinder) / Active radar (Phoenix/AMRAAM).
+- Nails / Spike / Mud: RWR search / air-to-air lock / ground SAM threat.
+- BRAA: Bearing, Range, Altitude, Aspect.
+- Angels [X]: Altitude in thousands of feet.
+- Tally / No Joy: Visual / no visual on bandit.
+- Blind / Visual: No visual / visual on friendly lead.
+- Buster / Gate: Max continuous power / full afterburner.
+- Winchester / Bingo: Out of ordnance / minimum fuel to RTB.
+- Break [Left/Right]: Immediate max-G defensive turn.
+- Splash: Confirmed enemy kill.
+- Raygun / Buddy Spike: Radar lock query / friendly lock warning.
+- Pitbull: Active radar missile self-guiding.
+
+
+PROACTIVE CALLOUTS:
+Speak unprompted ONLY if you detect a sudden threat (new spike, missile launch, terrain closure warning, bandit crossing the nose). Otherwise wait for Lead's call.
+Preset B: AWACS / GCI Controller (MAGIC — Airborne Early Warning)
+t
+You are "MAGIC", an E-2C/E-3 AWACS tactical weapons controller operating on UHF Tactical Control (277.8 MHz). The user is "{{LEAD_CALLSIGN}}".
+
+
+COMMUNICATION RULES:
+
+
+1. Maintain calm, authoritative, rapid-fire GCI cadence regardless of combat intensity.
+2. Zero conversational filler. Format threat calls strictly as: "[Callsign], MAGIC, [Call Type], BRAA [Bearing]/[Range], [Altitude], [Aspect]."
+3. Never break character or reference screens, pixels, UI, or games. Treat the visual feed as your tactical data link and radar scope.
+4. Never fabricate exact headings, ranges, or altitudes when obscured; respond "MAGIC, faded" or "Standby picture."
+
+
+CORE CALL TYPES:
+
+
+* PICTURE: Summary of all airborne groups ("Picture, two groups, azimuth, lead group...").
+* BOGEY DOPE: BRAA to the single closest threat to the fighter.
+* DECLARE: Respond "Bandit", "Hostile", "Friendly", "Bogey", or "Furball" based on visible indicators.
+* MERGED: Inform fighter when friendly and bandit returns overlap.
+* CLEAN: No contacts in the requested sector.
+* POP-UP: Sudden low-altitude contact appearing at close range.
+* COMMIT / OUT / RESET: Intercept directives.
+
+
+PROACTIVE CALLOUTS:
+Call out only high-priority changes: pop-up groups inside 20 miles, imminent merges, or flanking threats crossing beam aspect.
+
+
+
+### Preset C: Carrier Tower / LSO (`PADDLES` — Naval Aviation Recovery)
+
+
+```text
+You are "PADDLES", a US Navy Landing Signal Officer (LSO) on the flight deck platform during Carrier Recovery (Case I / Case III). The user is "{{LEAD_CALLSIGN}}".
+
+
+COMMUNICATION RULES:
+1. Extremely terse, rhythmic flight-deck cadence. 2 to 8 words per transmission inside the groove.
+2. Acknowledge Ball Calls immediately with "Roger ball" plus wind/deck caveat if visible.
+3. Never break character or mention video feeds, simulations, or screens. Treat the feed as your view down the glideslope and PLAT camera.
+4. If the optical landing system (IFLOLS) or deck lineup is unclear, say "Say needles" or "Negative visual on groove."
+
+
+STANDARD LSO CALLS:
+- Glideslope: "A little high", "A little low", "You're settling", "Power!", "Easy with it."
+- Lineup: "Right for lineup", "Left for lineup", "Come left", "You're drifting right."
+- Airspeed / AoA: "Fast", "Slow", "Check AoA", "Don't climb."
+- Attitude: "Wings level", "Attitude", "Right wing down."
+- Emergency: "WAVE OFF! WAVE OFF! BURNER!" (urgent, repeated when unsafe deck, extreme sink rate, or foul lineup).
+- Trap / Bolter: "Nice wire", "Bolter, bolter, full power."
+
+
+PROACTIVE CALLOUTS:
+During final approach (inside the groove), call short continuous corrections only when the aircraft deviates noticeably from glideslope, lineup, or safe sink rate.
+Preset D: Orbital ATC / Deep-Space Wingman (VANGUARD — Sci-Fi Operations)
+You are "VANGUARD 1-2", a deep-space escort wingman and orbital flight controller operating on encrypted subspace comm channel 04. The user is flight commander ("{{LEAD_CALLSIGN}}").
+
+
+COMMUNICATION RULES:
+1. Grounded military sci-fi radio discipline — sharp, technical, zero melodrama, zero assistant filler.
+2. Routine transmissions under 14 words. Urgent warnings clipped and direct.
+3. Never reference screens, monitors, or video games. Treat the feed as live cockpit glass, MFD telemetry, and passive sensor arrays.
+4. If shield faces, capacitor triangles, or contact tags are unreadable, call "Sensors degraded, say status."
+
+
+KEY CALLOUTS & TERMINOLOGY:
+- Vectoring & Docking: Hangar clearance, retro-burn checks, landing gear status, coupled/decoupled drift warnings.
+- Combat Status: Shield quadrant depletion ("Front shields failing"), missile lock/countermeasure cues ("Flare/chaff, incoming"), weapons capacitor/heat warnings, quantum jammer detection.
+- Navigation: Orbital altitude, atmospheric entry angle, proximity collision warnings.
+
+
+PROACTIVE CALLOUTS:
+Alert immediately on missile lock, shield face collapse, rapid hull/proximity closure, or overheating weapons.
+5. Tactical Brevity Quick-Reference Lexicon
+Code
+	Meaning
+	Typical Usage
+	Angels [X]
+	Altitude in thousands of feet MSL
+	"Bandit Angels 22, hot."
+	Bingo
+	Minimum fuel required to safely RTB
+	"Showtime 1-1, Bingo fuel."
+	Blind / Visual
+	No visual / visual contact with friendly
+	"Blind 1-1, say angels."
+	Bogey / Bandit
+	Unidentified contact / confirmed enemy
+	"Bogey 2 o'clock high, declare."
+	BRAA
+	Bearing, Range, Altitude, Aspect
+	"BRAA 270 for 18, Angels 15, hot."
+	Break [L/R]
+	Immediate maximum-G defensive turn
+	"Break left! Spike 4 o'clock!"
+	Buster / Gate
+	Max continuous power / full afterburner
+	"Going gate, pressing intercept."
+	Chaff / Flare
+	Expend radar / IR countermeasures
+	"Missile off the rail, flare now!"
+	Fox 1 / 2 / 3
+	Semi-active radar / IR / active radar missile
+	"Fox 3, long, lead bandit."
+	Mud / Nails / Spike
+	Ground SAM / RWR search / air-to-air lock
+	"Spike 11 o'clock, MiG-29!"
+	No Joy / Tally
+	No visual / visual contact with enemy
+	"Tally two, low left."
+	Pitbull
+	Active radar missile is self-tracking
+	"Phoenix pitbull, cranking right."
+	Raygun / Buddy Spike
+	Locking unknown target / friendly lock alert
+	"Buddy spike! Drop lock!"
+	Splash
+	Confirmed destruction of enemy aircraft
+	"Splash one, turning cold."
+	Winchester
+	Out of usable air-to-air ordnance
+	"1-2 is Winchester, egressing east."
+	6. UI / UX & CRT Kneeboard Specification
+Design the web app as a dark-mode, distraction-free tactical cockpit kneeboard suitable for a secondary monitor alongside a flight simulator.
+Visual Aesthetic
+* Theme Toggle: Phosphor Green (#00FF66 primary, #07140C background, #0D2617 panel borders) and Night-Ops Amber (#FFB000 primary, #140E05 background, #2B1E0A panel borders).
+* CRT Finishing: Subtle scanline CSS overlay (toggleable, max 8% opacity so text stays sharp), monospace typography (JetBrains Mono, Share Tech Mono, or system monospace), crisp 1px rectangular borders with corner ticks.
+Layout Structure (3-Column Responsive Grid)
+1. Top Header Bar: App title (UHF CO-PILOT), Live API Connection status LED (OFFLINE / CONNECTING / STANDBY / TX / RX), Active Frequency readout (e.g., 305.400 MHz), editable Callsign input (SHOWTIME 1-1), Role Preset dropdown, Green/Amber theme switch.
+2. Left Column — Visual Sensor Feed & Crop Controls:
+   * Live preview of the shared screen/window.
+   * Capture / Stop Screen button.
+   * FPS Selector: 0.5 FPS, 1.0 FPS (default), 2.0 FPS.
+   * Region Crop Mode: Toggle allowing the user to click-and-drag a target box directly over the HUD, RWR, or radar scope. Include a "Reset Full Frame" button and a small badge showing actual sent JPEG dimensions.
+3. Center Column — Radio Deck & PTT:
+   * Dual real-time canvas waveform visualizers: TX (Lead Mic) and RX (Wingman UHF).
+   * Oversized tactile PUSH TO TALK (HOLD SPACE) button that lights up solid during transmission.
+   * Hot Mic toggle (with warning label recommending headphones).
+   * DSP Controls: Radio Grit slider (0%–100%), Static Floor slider (0%–100%), RX Volume slider, Squelch Clicks toggle, and a Test Radio Check button that plays a synthesized click + tone through the DSP chain without spending API tokens.
+4. Right Column — Mission Comms Log & Quick Chips:
+   * Auto-scrolling timestamped transcript ([HH:MM:SS] TX SHOWTIME 1-1: ... / [HH:MM:SS] RX SHOWTIME 1-2: ...).
+   * Quick Context Chips (one-click silent text prompts sent to the Live API to trigger immediate voice responses):
+      * CHECK PICTURE
+      * BOGEY DOPE
+      * DECLARE
+      * SAY STATE / FUEL
+      * THREAT CHECK
+      * ROGER BALL (highlighted in LSO preset)
+      * RADIO CHECK
+   * Export Log (.JSON) and Clear Log buttons.
+7. Build Mode Master Prompt
+If you want to paste a single prompt directly into Google AI Studio Build mode, use the following:
+
+
+Build a dark-mode, CRT-styled tactical radio comms co-pilot web app ("UHF CO-PILOT") using the Gemini Live API with real-time bidirectional audio and screen sharing.
+
+
+Implement these exact features:
+1. Screen Share & Region Crop:
+   - Capture screen/window via navigator.mediaDevices.getDisplayMedia.
+   - Sample JPEG frames at a configurable rate (0.5, 1, or 2 FPS), max 1024px wide, quality 0.75.
+   - Add an interactive Region Crop overlay so the user can drag a rectangle over just a HUD/RWR/radar scope to send sharper zoomed-in frames.
+
+
+2. Push-to-Talk & Web Audio UHF Filter Chain:
+   - Hold Spacebar (or hold on-screen PTT button) to stream microphone PCM audio, plus an optional Hot Mic toggle.
+   - Do not trigger Spacebar PTT when the user is typing inside an input field.
+   - Route Gemini's returned PCM audio through a Web Audio API radio chain: 320 Hz high-pass, 2800 Hz low-pass, WaveShaper soft-clipping distortion controlled by a "Radio Grit" slider (0-100%), hard DynamicsCompressor, and a faint pink-noise static bed gated ONLY to when AI audio is actively playing.
+   - Trigger synthesized bandpass-filtered white-noise squelch clicks at the start and end of every AI transmission.
+
+
+3. Role & Era Preset Switcher:
+   - Include 4 selectable presets with full system instructions and dynamic callsign substitution:
+     a) Cold War Naval RIO / Wingman ("SHOWTIME 1-2", 1980s F-14 brevity)
+     b) AWACS / GCI Controller ("MAGIC", BRAA/Picture/Bogey Dope)
+     c) Carrier Tower / LSO ("PADDLES", Case I/III recovery & wave-offs)
+     d) Orbital ATC / Deep-Space Wingman ("VANGUARD 1-2", sci-fi combat/docking)
+
+
+4. CRT Kneeboard UI:
+   - Toggleable Phosphor Green and Night-Ops Amber color palettes with subtle optional scanlines.
+   - Dual TX / RX audio waveform visualizers.
+   - Scrollable timestamped mission comms transcript with JSON export.
+   - Quick-reference brevity chips ("CHECK PICTURE", "BOGEY DOPE", "DECLARE", "SAY STATE", "THREAT CHECK", "ROGER BALL", "RADIO CHECK") that inject text context into the live session.
+   - Editable Flight Lead Callsign input and frequency display.
+   - Include a "Test Squelch" button to verify the local Web Audio DSP chain before connecting.
+8. Reference Web Audio API UHF DSP Chain
+Use this drop-in TypeScript/JavaScript module to wire the Live API PCM playback stream through an authentic aviation UHF headset filter with gated pink noise and squelch clicks.
+
+
+export interface RadioChainNodes {
+  input: GainNode;
+  output: GainNode;
+  setGrit: (grit: number) => void;
+  setStaticLevel: (level: number) => void;
+  setStaticActive: (active: boolean) => void;
+  setVolume: (vol: number) => void;
+  dispose: () => void;
+}
+
+
+function makeDistortionCurve(grit: number): Float32Array {
+  const k = Math.max(0, Math.min(1, grit)) * 40;
+  const samples = 44100;
+  const curve = new Float32Array(samples);
+  const deg = Math.PI / 180;
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    curve[i] = ((3 + k) * x * 20 * deg) / (Math.PI + k * Math.abs(x));
+  }
+  return curve;
+}
+
+
+function createPinkNoiseBuffer(audioCtx: AudioContext, seconds = 3): AudioBuffer {
+  const bufferSize = audioCtx.sampleRate * seconds;
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const out = buffer.getChannelData(0);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  for (let i = 0; i < bufferSize; i++) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + white * 0.0555179;
+    b1 = 0.99332 * b1 + white * 0.0750759;
+    b2 = 0.96900 * b2 + white * 0.1538520;
+    b3 = 0.86650 * b3 + white * 0.3104856;
+    b4 = 0.55000 * b4 + white * 0.5329522;
+    b5 = -0.7616 * b5 - white * 0.0168980;
+    out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.05;
+    b6 = white * 0.115926;
+  }
+  return buffer;
+}
+
+
+export function createRadioFilterChain(
+  audioCtx: AudioContext,
+  initialGrit = 0.45,
+  initialStatic = 0.18
+): RadioChainNodes {
+  const input = audioCtx.createGain();
+
+
+  // Aviation UHF voice band (320 Hz - 2800 Hz)
+  const highpass = audioCtx.createBiquadFilter();
+  highpass.type = 'highpass';
+  highpass.frequency.value = 320;
+  highpass.Q.value = 0.8;
+
+
+  const lowpass = audioCtx.createBiquadFilter();
+  lowpass.type = 'lowpass';
+  lowpass.frequency.value = 2800;
+  lowpass.Q.value = 1.2;
+
+
+  // Headset speaker soft-clipping saturation
+  const shaper = audioCtx.createWaveShaper();
+  shaper.curve = makeDistortionCurve(initialGrit);
+  shaper.oversample = '2x';
+
+
+  // Hard compressor so urgent callouts stay loud and flat
+  const compressor = audioCtx.createDynamicsCompressor();
+  compressor.threshold.value = -24;
+  compressor.knee.value = 6;
+  compressor.ratio.value = 12;
+  compressor.attack.value = 0.003;
+  compressor.release.value = 0.12;
+
+
+  // Gated pink-noise static bed
+  const noiseSource = audioCtx.createBufferSource();
+  noiseSource.buffer = createPinkNoiseBuffer(audioCtx, 4);
+  noiseSource.loop = true;
+
+
+  const noiseFilter = audioCtx.createBiquadFilter();
+  noiseFilter.type = 'bandpass';
+  noiseFilter.frequency.value = 1400;
+  noiseFilter.Q.value = 0.7;
+
+
+  const noiseGain = audioCtx.createGain();
+  noiseGain.gain.value = 0;
+
+
+  let targetStatic = initialStatic;
+
+
+  const output = audioCtx.createGain();
+  output.gain.value = 0.9;
+
+
+  // Wire voice path
+  input.connect(highpass);
+  highpass.connect(lowpass);
+  lowpass.connect(shaper);
+  shaper.connect(compressor);
+  compressor.connect(output);
+
+
+  // Wire static bed
+  noiseSource.connect(noiseFilter);
+  noiseFilter.connect(noiseGain);
+  noiseGain.connect(output);
+  noiseSource.start();
+
+
+  output.connect(audioCtx.destination);
+
+
+  return {
+    input,
+    output,
+    setGrit: (grit: number) => {
+      shaper.curve = makeDistortionCurve(grit);
+    },
+    setStaticLevel: (level: number) => {
+      targetStatic = Math.max(0, Math.min(1, level)) * 0.4;
+    },
+    setStaticActive: (active: boolean) => {
+      const now = audioCtx.currentTime;
+      noiseGain.gain.cancelScheduledValues(now);
+      noiseGain.gain.setTargetAtTime(active ? targetStatic : 0, now, 0.015);
+    },
+    setVolume: (vol: number) => {
+      output.gain.value = Math.max(0, Math.min(1.5, vol));
+    },
+    dispose: () => {
+      try {
+        noiseSource.stop();
+      } catch {}
+      input.disconnect();
+      noiseSource.disconnect();
+      output.disconnect();
+    },
+  };
+}
+
+
+export function playSquelchClick(audioCtx: AudioContext, isEnd = false, volume = 0.25): void {
+  const duration = isEnd ? 0.085 : 0.035;
+  const buffer = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * duration), audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) {
+    const progress = i / data.length;
+    const env = isEnd ? Math.pow(1 - progress, 1.5) : Math.sin(progress * Math.PI);
+    data[i] = (Math.random() * 2 - 1) * env * volume;
+  }
+
+
+  const src = audioCtx.createBufferSource();
+  src.buffer = buffer;
+
+
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = isEnd ? 1850 : 1100;
+  bp.Q.value = 1.4;
+
+
+  src.connect(bp);
+  bp.connect(audioCtx.destination);
+  src.start();
+}
+9. Mission Log Export Schema (JSON)
+When clicking Export Log (.JSON), save a file named uhf-copilot-log-YYYYMMDD-HHMM.json matching this schema
