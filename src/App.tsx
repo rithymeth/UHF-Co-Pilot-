@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_LEAD_CALLSIGN,
-  getPresetById,
   sanitizeCallsign,
-  type PresetId,
   type QuickChip,
 } from './data/presets';
 import { UhfRxPlayer, type DspSettings } from './audio/radioDsp';
@@ -22,6 +20,8 @@ import { SensorFeedPanel, type FpsOption } from './components/SensorFeedPanel';
 import { RadioDeckPanel } from './components/RadioDeckPanel';
 import { CommsLogPanel } from './components/CommsLogPanel';
 import { BrevityModal } from './components/BrevityModal';
+import { StationConsole } from './components/StationConsole';
+import { DEFAULT_STATION, getStation, getStationPreset, normalizeStation, type StationContext } from './data/playerStations';
 
 interface ServerWsMessage {
   type: 'ready' | 'audio' | 'inputTranscript' | 'outputTranscript' | 'turnComplete' | 'interrupted' | 'error' | 'closed';
@@ -46,7 +46,7 @@ function makeId(): string {
 export default function App() {
   const [theme, setTheme] = useState<'green' | 'amber'>('green');
   const [scanlines, setScanlines] = useState(true);
-  const [presetId, setPresetId] = useState<PresetId>('rio');
+  const [stationContext, setStationContext] = useState<StationContext>(DEFAULT_STATION);
   const [leadCallsign, setLeadCallsign] = useState(DEFAULT_LEAD_CALLSIGN);
 
   const [wsState, setWsState] = useState<'OFFLINE' | 'CONNECTING' | 'READY'>('OFFLINE');
@@ -81,20 +81,25 @@ export default function App() {
     ];
   });
 
-  const preset = useMemo(() => getPresetById(presetId), [presetId]);
+  const station = useMemo(() => getStation(stationContext.stationId), [stationContext.stationId]);
+  const preset = useMemo(() => getStationPreset(stationContext), [stationContext]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const rxPlayerRef = useRef<UhfRxPlayer | null>(null);
   const txMicRef = useRef<TxMicEngine | null>(null);
   const presetRef = useRef(preset);
+  const stationRef = useRef(stationContext);
+  const connectionEpoch = useRef(0);
   const leadCallsignRef = useRef(leadCallsign);
+  const connectedCallsignRef = useRef('');
   const wsStateRef = useRef(wsState);
   const activeRxEntryIdRef = useRef<string | null>(null);
   const activeTxEntryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     presetRef.current = preset;
-  }, [preset]);
+    stationRef.current = stationContext;
+  }, [preset, stationContext]);
 
   useEffect(() => {
     leadCallsignRef.current = leadCallsign;
@@ -211,6 +216,8 @@ export default function App() {
 
   const disconnectRadio = useCallback(
     (silent = false) => {
+      connectionEpoch.current += 1;
+      wsStateRef.current = 'OFFLINE';
       if (wsRef.current) {
         wsRef.current.onclose = null;
         wsRef.current.onerror = null;
@@ -235,12 +242,16 @@ export default function App() {
   );
 
   const connectRadio = useCallback(
-    async (targetPresetId?: PresetId, targetCallsign?: string) => {
+    async (targetStation?: StationContext, targetCallsign?: string) => {
       disconnectRadio(true);
+      const epoch = connectionEpoch.current;
+      wsStateRef.current = 'CONNECTING';
       setWsState('CONNECTING');
 
-      const activePreset = getPresetById(targetPresetId ?? presetRef.current.id);
+      const activeContext = normalizeStation(targetStation ?? stationRef.current);
+      const activePreset = getStationPreset(activeContext);
       const safeCallsign = sanitizeCallsign(targetCallsign ?? leadCallsignRef.current);
+      connectedCallsignRef.current = safeCallsign;
 
       // Initialize RX AudioContext on user gesture
       const rxChain = rxPlayerRef.current?.ensureInitialized();
@@ -262,6 +273,7 @@ export default function App() {
         );
       }
 
+      if (connectionEpoch.current !== epoch) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live`);
       wsRef.current = ws;
@@ -271,6 +283,7 @@ export default function App() {
           JSON.stringify({
             type: 'init',
             presetId: activePreset.id,
+            stationContext: activeContext,
             leadCallsign: safeCallsign,
             proactiveVideo: proactiveThreatCallouts,
           })
@@ -278,6 +291,7 @@ export default function App() {
       };
 
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws || connectionEpoch.current !== epoch) return;
         let msg: ServerWsMessage;
         try {
           msg = JSON.parse(event.data as string) as ServerWsMessage;
@@ -286,11 +300,12 @@ export default function App() {
         }
 
         if (msg.type === 'ready') {
+          wsStateRef.current = 'READY';
           setWsState('READY');
           appendLog(
             'SYS',
             'KNEEBOARD',
-            `Live link established with ${activePreset.callsign} on ${activePreset.frequency} (Voice: ${activePreset.voiceName}).`,
+            `Live simulator link established · ${getStation(activeContext.stationId).name} · ${activePreset.frequency}.`,
             'status'
           );
         } else if (msg.type === 'audio' && msg.data) {
@@ -300,7 +315,7 @@ export default function App() {
           appendOrMergeTranscript('TX', sanitizeCallsign(leadCallsignRef.current), msg.text);
         } else if (msg.type === 'outputTranscript' && msg.text) {
           activeTxEntryIdRef.current = null;
-          appendOrMergeTranscript('RX', presetRef.current.callsign, msg.text);
+          appendOrMergeTranscript('RX', activePreset.callsign, msg.text);
         } else if (msg.type === 'turnComplete') {
           activeRxEntryIdRef.current = null;
           activeTxEntryIdRef.current = null;
@@ -309,24 +324,23 @@ export default function App() {
           activeRxEntryIdRef.current = null;
         } else if (msg.type === 'error') {
           appendLog('SYS', 'RADIO ERR', msg.message ?? 'Live API error.', 'error');
-          if (wsStateRef.current === 'CONNECTING') {
-            setWsState('OFFLINE');
-          }
+          if (wsStateRef.current === 'CONNECTING') disconnectRadio(true);
         } else if (msg.type === 'closed') {
-          setWsState('OFFLINE');
+          disconnectRadio(true);
           appendLog('SYS', 'KNEEBOARD', 'Gemini Live session closed.', 'status');
         }
       };
 
       ws.onerror = () => {
-        appendLog('SYS', 'RADIO ERR', 'WebSocket link fault on /ws/live.', 'error');
-        setWsState('OFFLINE');
+        if (wsRef.current !== ws) return;
+        appendLog('SYS', 'RADIO ERR', 'WebSocket link fault on /ws/live. Check deployment and API configuration.', 'error');
+        disconnectRadio(true);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (wsRef.current === ws) {
-          wsRef.current = null;
-          setWsState('OFFLINE');
+          appendLog('SYS', 'KNEEBOARD', `Radio link closed (${event.code}).`, 'status');
+          disconnectRadio(true);
         }
       };
     },
@@ -341,40 +355,41 @@ export default function App() {
     }
   }, [connectRadio, disconnectRadio, wsState]);
 
-  const handlePresetChange = useCallback(
-    (newPresetId: PresetId) => {
-      const next = getPresetById(newPresetId);
-      setPresetId(newPresetId);
-      appendLog(
-        'SYS',
-        'KNEEBOARD',
-        `Tuned ${next.frequency} · Role switched to ${next.callsign} (${next.name}).`,
-        'status'
-      );
-      if (wsStateRef.current === 'READY') {
-        void connectRadio(newPresetId, leadCallsignRef.current);
-      }
-    },
-    [appendLog, connectRadio]
-  );
+  const handleStationChange = useCallback((input: StationContext) => {
+    const next = normalizeStation(input);
+    const previous = stationRef.current;
+    if (next.stationId === previous.stationId && next.channelId === previous.channelId && next.phaseId === previous.phaseId) return;
+    const changedStation = next.stationId !== previous.stationId;
+    const nextStation = getStation(next.stationId);
+    const nextPreset = getStationPreset(next);
+    const callsign = changedStation ? nextStation.callsign : sanitizeCallsign(leadCallsignRef.current);
+    const wasActive = wsStateRef.current !== 'OFFLINE';
+    stationRef.current = next;
+    presetRef.current = nextPreset;
+    leadCallsignRef.current = callsign;
+    setStationContext(next);
+    setLeadCallsign(callsign);
+    if (changedStation) {
+      setHotMic(false);
+      setCrop(null);
+    }
+    appendLog('SYS', 'KNEEBOARD', `Station: ${nextStation.name} · ${nextPreset.channelLabel} · phase: ${next.phaseId}.`, 'status');
+    if (wasActive) void connectRadio(next, callsign);
+  }, [appendLog, connectRadio]);
 
   const handleCallsignCommit = useCallback(() => {
     const clean = sanitizeCallsign(leadCallsign);
     setLeadCallsign(clean);
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && wsStateRef.current === 'READY') {
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'update_context',
-          presetId: presetRef.current.id,
-          leadCallsign: clean,
-        })
-      );
-      appendLog('SYS', 'KNEEBOARD', `Flight lead callsign updated to ${clean}.`, 'status');
+    if (clean === leadCallsignRef.current && wsStateRef.current === 'OFFLINE') return;
+    leadCallsignRef.current = clean;
+    if (wsStateRef.current === 'READY' && clean !== connectedCallsignRef.current) {
+      appendLog('SYS', 'KNEEBOARD', `Player callsign updated to ${clean}. Reconnecting radio.`, 'status');
+      void connectRadio(stationRef.current, clean);
     }
-  }, [appendLog, leadCallsign]);
+  }, [appendLog, connectRadio, leadCallsign]);
 
   const handlePttStart = useCallback(() => {
-    if (isPttHeld) return;
+    if (isPttHeld || wsStateRef.current !== 'READY') return;
     setIsPttHeld(true);
     rxPlayerRef.current?.interrupt();
     txMicRef.current?.setPttActive(true);
@@ -498,6 +513,7 @@ export default function App() {
       logEntries,
       {
         presetId: preset.id,
+        stationContext,
         presetName: preset.name,
         wingmanCallsign: preset.callsign,
         leadCallsign: sanitizeCallsign(leadCallsign),
@@ -544,6 +560,7 @@ export default function App() {
     preset.frequency,
     preset.id,
     preset.name,
+    stationContext,
     proactiveThreatCallouts,
     theme,
   ]);
@@ -573,7 +590,7 @@ export default function App() {
     <div
       data-theme={theme}
       data-status={linkStatus}
-      className="relative min-h-screen lg:h-screen flex flex-col overflow-x-hidden lg:overflow-hidden"
+      className="relative min-h-screen flex flex-col overflow-x-hidden"
       style={{
         backgroundColor: 'var(--bg-canvas)',
         color: 'var(--text-primary)',
@@ -589,14 +606,15 @@ export default function App() {
         scanlines={scanlines}
         onCallsignChange={setLeadCallsign}
         onCallsignCommit={handleCallsignCommit}
-        onPresetChange={handlePresetChange}
         onToggleConnect={handleToggleConnect}
         onThemeChange={setTheme}
         onToggleScanlines={() => setScanlines((v) => !v)}
         onOpenBrevity={() => setBrevityOpen(true)}
       />
 
-      {/* 3-Column Responsive Cockpit Kneeboard Grid */}
+      <StationConsole context={stationContext} connected={wsState === 'READY'} onChange={handleStationChange} />
+
+      {/* Role-based simulator workspace */}
       <main className="flex-1 min-h-0 p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
         <div className="lg:col-span-4 flex flex-col min-h-0">
           <SensorFeedPanel
@@ -616,6 +634,7 @@ export default function App() {
           <RadioDeckPanel
             leadCallsign={sanitizeCallsign(leadCallsign)}
             wingmanCallsign={preset.callsign}
+            stationLabel={station.panel}
             isConnected={wsState === 'READY'}
             isTxActive={isPttHeld}
             isRxActive={isRxPlaying}
@@ -654,7 +673,7 @@ export default function App() {
         <div className="lg:col-span-4 flex flex-col min-h-0">
           <CommsLogPanel
             entries={logEntries}
-            presetId={presetId}
+            quickChips={station.actions}
             isConnected={wsState === 'READY'}
             onTriggerChip={handleTriggerChip}
             onSendManualText={handleSendManualText}
