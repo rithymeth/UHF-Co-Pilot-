@@ -8,16 +8,23 @@ import { buildSystemInstruction, getPresetById, sanitizeCallsign } from '../src/
 import type { PresetId } from '../src/data/presets';
 
 
-// Live API (BidiGenerateContent) requires v1beta; module-scope singleton client
-const liveAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+// Do not initialize the SDK at cold start: Preview may not have a key.
+function createLiveClient() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) throw new Error('Gemini Live is not configured.');
+  return new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
+}
+
+function allowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  const candidates = [process.env.APP_URL, process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL];
+  return candidates.some(value => {
+    if (!value) return false;
+    try {
+      return new URL(value.includes('://') ? value : 'https://' + value).origin === origin;
+    } catch { return false; }
+  });
+}
 
 interface ClientInitMessage {
   type: 'init';
@@ -64,9 +71,10 @@ export function createLiveServer(): http.Server {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
 
-  app.get('/api/health', (_req, res) => {
+  app.get(['/api/live', '/ws/live', '/api/health', '/'], (_req, res) => {
     res.json({
       ok: true,
+      transport: 'websocket',
       liveApiConfigured: Boolean(process.env.GEMINI_API_KEY),
     });
   });
@@ -77,12 +85,17 @@ export function createLiveServer(): http.Server {
   wss.on('connection', (clientWs, request) => {
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
     if (!['/ws/live', '/api/live'].includes(pathname)) { clientWs.close(1008, 'Invalid endpoint'); return; }
-    const origin = request.headers.origin;
-    const allowed = process.env.APP_URL;
-    if (allowed && origin !== new URL(allowed).origin) { clientWs.close(1008, 'Origin not allowed'); return; }
-    type LiveSession = Awaited<ReturnType<typeof liveAi.live.connect>>;
+    if (!allowedOrigin(request.headers.origin)) { clientWs.close(1008, 'Origin not allowed'); return; }
+    if (wss.clients.size > 8) { clientWs.close(1013, 'Server busy'); return; }
+    type LiveSession = Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
     let session: LiveSession | null = null;
     let isClosing = false;
+    let initialized = false;
+    let setupComplete = false;
+    const deadline = setTimeout(() => clientWs.close(1000, 'Session expired'), 4 * 60 * 1000);
+    let windowStart = Date.now();
+    let messageCount = 0;
+    let messageBytes = 0;
 
     const closeSession = () => {
       if (session) {
@@ -96,9 +109,13 @@ export function createLiveServer(): http.Server {
     };
 
     clientWs.on('message', async (raw) => {
+      if (Date.now() - windowStart >= 1000) { windowStart = Date.now(); messageCount = 0; messageBytes = 0; }
+      const size = Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw.byteLength;
+      if (++messageCount > 100 || (messageBytes += size) > 6 * 1024 * 1024) { clientWs.close(1008, 'Rate limit exceeded'); return; }
       let msg: ClientWsMessage;
       try {
         msg = JSON.parse(raw.toString()) as ClientWsMessage;
+        if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') throw new Error('Invalid message');
       } catch {
         safeSend(clientWs, { type: 'error', message: 'Invalid WebSocket JSON payload.' });
         return;
@@ -113,15 +130,18 @@ export function createLiveServer(): http.Server {
           return;
         }
 
-        closeSession();
+        if (initialized) { safeSend(clientWs, { type: 'error', message: 'Reconnect to start another session.' }); return; }
+        if (typeof msg.presetId !== 'string' || typeof msg.leadCallsign !== 'string') { safeSend(clientWs, { type: 'error', message: 'Invalid session settings.' }); return; }
+        initialized = true;
 
         const preset = getPresetById(msg.presetId);
         const callsign = sanitizeCallsign(msg.leadCallsign);
-        const systemInstruction = buildSystemInstruction(preset.id, callsign);
+        const systemInstruction = 'For fictional video game simulation only; never provide operational real-world flight or combat guidance. ' + buildSystemInstruction(preset.id, callsign);
         const enableProactive = msg.proactiveVideo !== false;
 
         try {
-          session = await liveAi.live.connect({
+          const liveAi = createLiveClient();
+          const connected = await liveAi.live.connect({
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
@@ -140,18 +160,13 @@ export function createLiveServer(): http.Server {
                 : {}),
             },
             callbacks: {
-              onopen: () => {
-                if (!isClosing) {
-                  safeSend(clientWs, {
-                    type: 'ready',
-                    presetId: preset.id,
-                    wingmanCallsign: preset.callsign,
-                    voiceName: preset.voiceName,
-                  });
-                }
-              },
+              onopen: () => {},
               onmessage: (message: LiveServerMessage) => {
                 if (isClosing) return;
+                if (message.setupComplete && !setupComplete) {
+                  setupComplete = true;
+                  safeSend(clientWs, { type: 'ready', presetId: preset.id, wingmanCallsign: preset.callsign, voiceName: preset.voiceName });
+                }
                 const content = message.serverContent;
                 if (!content) return;
 
@@ -193,7 +208,8 @@ export function createLiveServer(): http.Server {
                     : typeof err === 'object' && err !== null && 'message' in err
                       ? String((err as { message: unknown }).message)
                       : 'Gemini Live API stream error.';
-                safeSend(clientWs, { type: 'error', message: errMsg });
+                console.warn('Gemini Live stream error', errMsg.replaceAll(process.env.GEMINI_API_KEY || '\u0000', '[redacted]'));
+                safeSend(clientWs, { type: 'error', message: 'Gemini Live stream error. Check the server logs.' });
               },
               onclose: () => {
                 if (!isClosing) {
@@ -202,30 +218,34 @@ export function createLiveServer(): http.Server {
               },
             },
           });
+          if (isClosing || clientWs.readyState !== WebSocket.OPEN) connected.close();
+          else session = connected;
         } catch (err) {
           const message =
             err instanceof Error ? err.message : 'Failed to connect to Gemini Live API.';
-          safeSend(clientWs, { type: 'error', message });
+          console.warn('Gemini Live initialization failed', message.replaceAll(process.env.GEMINI_API_KEY || '\u0000', '[redacted]'));
+          safeSend(clientWs, { type: 'error', message: 'Gemini Live could not initialize. Check server logs.' });
+          clientWs.close(1011, 'Live initialization failed');
         }
         return;
       }
 
-      if (!session) return;
+      if (!session || !setupComplete) return;
 
       try {
-        if (msg.type === 'audio' && msg.data) {
+        if (msg.type === 'audio' && typeof msg.data === 'string') {
           session.sendRealtimeInput({
             audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' },
           });
-        } else if (msg.type === 'video' && msg.data) {
+        } else if (msg.type === 'video' && typeof msg.data === 'string') {
           session.sendRealtimeInput({
             video: { data: msg.data, mimeType: 'image/jpeg' },
           });
-        } else if (msg.type === 'text' && msg.text.trim()) {
+        } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
           session.sendRealtimeInput({ text: msg.text.trim() });
-        } else if (msg.type === 'update_context') {
+        } else if (msg.type === 'update_context' && typeof msg.presetId === 'string' && typeof msg.leadCallsign === 'string') {
           const preset = getPresetById(msg.presetId);
-          const systemInstruction = buildSystemInstruction(preset.id, msg.leadCallsign);
+          const systemInstruction = 'For fictional video game simulation only; never provide operational real-world flight or combat guidance. ' + buildSystemInstruction(preset.id, msg.leadCallsign);
           if (typeof session.sendContextUpdate === 'function') {
             session.sendContextUpdate({ systemInstruction });
           }
@@ -238,11 +258,13 @@ export function createLiveServer(): http.Server {
 
     clientWs.on('close', () => {
       isClosing = true;
+      clearTimeout(deadline);
       closeSession();
     });
 
     clientWs.on('error', () => {
       isClosing = true;
+      clearTimeout(deadline);
       closeSession();
     });
   });
