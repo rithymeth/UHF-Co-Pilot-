@@ -1,7 +1,7 @@
 import { getChannel, getStation, PHASES, STATIONS, type StationContext, type StationId, type PhaseId } from '../data/playerStations';
 
-interface Props { context: StationContext; connected: boolean; onChange: (context: StationContext) => void; }
-export function StationConsole({ context, connected, onChange }: Props) {
+interface Props { context: StationContext; connected: boolean; freshFrame: boolean; onSceneCheck: () => void; onChange: (context: StationContext) => void; }
+export function StationConsole({ context, connected, freshFrame, onSceneCheck, onChange }: Props) {
   const station = getStation(context.stationId);
   const channel = getChannel(context);
   return (
@@ -12,7 +12,7 @@ export function StationConsole({ context, connected, onChange }: Props) {
         <div className="station-subtitle">{station.display} · {station.name}</div>
       </div>
       <div className="station-controls">
-        <label htmlFor="player-station">PLAYER STATION</label>
+        <label htmlFor="player-station">YOUR ROLE · PLAYER STATION</label>
         <select id="player-station" value={context.stationId} onChange={e=>onChange({stationId:e.target.value as StationId,phaseId:'auto',channelId:'auto'})}>
           {STATIONS.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
@@ -31,7 +31,9 @@ export function StationConsole({ context, connected, onChange }: Props) {
       <div className="station-monitor">
         <div className="station-label">CONTEXT MONITOR</div>
         {station.scan.map(item=><div key={item} className="station-monitor-row"><i aria-hidden="true"/> {item}</div>)}
-        <small>Shared simulator image only. No telemetry without a feed.</small>
+        <div className="station-feed-status" data-fresh={freshFrame} role="status">{freshFrame ? 'LIVE FRAME · accepted by backend' : 'NO FRESH GAME FRAME'}</div>
+        <button className="station-scene-check" type="button" disabled={!connected || !freshFrame} onClick={onSceneCheck}>ASK CURRENT SCENE</button>
+        <small>Share only your simulator window. Scene Watch enables periodic status requests.</small>
       </div>
     </section>
   );
