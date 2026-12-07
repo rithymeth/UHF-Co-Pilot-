@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1520"><title>Skyhaven Expedition | UHF Co-Pilot</title><link rel="stylesheet" href="./style.css"></head>
+<body>
+<header><a class="brand" href="/">UHF<span> / </span>CO-PILOT</a><span class="version">BUILT-IN WORLD · PROTOTYPE</span><a class="back" href="/">External radio mode ↗</a></header>
+<main>
+<section class="intro"><div><div class="eyebrow">FICTIONAL FLIGHT EXPERIENCE</div><h1>Skyhaven Expedition</h1><p>A living story scene. Your decisions change the journey, and the crew reacts to the new world state.</p></div><div class="rolebox"><label for="role">YOUR STATION</label><select id="role"></select><span id="roleDetail"></span></div></section>
+<div class="layout">
+<section class="world-panel" aria-label="Live fictional game scene">
+<div class="panel-head"><span><i></i> WORLD VIEW</span><span id="weather">CLEAR</span></div>
+<div class="scene" id="scene" data-weather="CLEAR" data-route="island">
+<svg viewBox="0 0 960 430" role="img" aria-label="Animated side-view fictional island flight scene" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#244b74"/><stop offset=".65" stop-color="#82b5d1"/><stop offset="1" stop-color="#dce6d9"/></linearGradient>
+<linearGradient id="water" x2="0" y2="1"><stop stop-color="#386f82"/><stop offset="1" stop-color="#0f263b"/></linearGradient>
+<linearGradient id="hill" x2="0" y2="1"><stop stop-color="#527b70"/><stop offset="1" stop-color="#1c484a"/></linearGradient>
+<linearGradient id="ground" x2="0" y2="1"><stop stop-color="#50665b"/><stop offset="1" stop-color="#1c3030"/></linearGradient>
+<filter id="blur"><feGaussianBlur stdDeviation="9"/></filter>
+<pattern id="waves" width="65" height="22" patternUnits="userSpaceOnUse"><path d="M6 13 Q20 7 34 13 T62 13" fill="none" stroke="#b0d7d2" opacity=".15"/></pattern>
+</defs>
+<rect width="960" height="430" fill="url(#sky)"/>
+<circle cx="765" cy="77" r="35" fill="#ffe9af" opacity=".8"/>
+<circle cx="765" cy="77" r="54" fill="#ffe9af" opacity=".1"/>
+<g class="clouds" fill="#eff6f0" opacity=".7"><path d="M45 105q18-29 53-20q24-38 70-14q42-12 63 27q18 20-17 24H51q-27-3-6-17Z"/><path d="M458 77q21-26 51-14q36-36 71 4q41-2 45 27H458q-17-7 0-17Z"/><path d="M733 148q36-25 65-8q36-32 81 4q44-9 58 20H730Z" opacity=".5"/></g>
+<path d="M0 254L88 203 159 228 231 156 303 226 400 179 487 238 590 168 676 230 780 195 960 257V430H0Z" fill="#477280" opacity=".55"/>
+<rect y="267" width="960" height="163" fill="url(#water)"/><rect y="270" width="960" height="160" fill="url(#waves)"/>
+<g class="island-landscape"><path d="M0 327Q76 286 139 290Q223 297 294 244Q365 166 438 248Q512 291 579 286Q643 253 707 305L760 337H0Z" fill="url(#hill)"/><path d="M275 307Q348 248 405 255Q459 265 507 306L538 330H243Z" fill="#70907b" opacity=".6"/><path d="M0 340H735L688 374H0Z" fill="#1c4241" opacity=".7"/></g>
+<g class="coast-landscape"><path d="M0 321Q170 285 315 301Q425 305 525 277Q656 255 737 314L810 351H0Z" fill="#577968"/><path d="M0 342Q215 316 380 338T810 350V370H0Z" fill="#d3bca0" opacity=".55"/></g>
+<g fill="#263d42"><path d="M0 322H205L225 365H0Z"/><path d="M722 323H960V375H695Z"/></g>
+<g fill="#728b8c"><rect x="12" y="282" width="78" height="41" rx="3"/><path d="M8 282L50 264 94 282Z" fill="#b3c3bb"/><rect x="100" y="295" width="58" height="28"/><rect x="798" y="277" width="72" height="46"/><path d="M790 277L834 259 878 277Z" fill="#bbcec2"/><rect x="888" y="291" width="48" height="32"/><rect x="900" y="255" width="9" height="36"/></g>
+<g fill="#f4dc89"><rect x="25" y="292" width="8" height="8"/><rect x="40" y="292" width="8" height="8"/><rect x="811" y="289" width="10" height="10"/><rect x="828" y="289" width="10" height="10"/><rect x="845" y="289" width="10" height="10"/></g>
+<g stroke="#dce5d8" opacity=".65" stroke-width="2" stroke-dasharray="13 12"><path d="M0 344H190"/><path d="M751 345H960"/></g>
+<g class="weather-layer"><rect width="960" height="320" fill="#80909c" opacity=".25"/><g fill="#b2bdc6" opacity=".85" filter="url(#blur)"><ellipse cx="225" cy="115" rx="190" ry="43"/><ellipse cx="570" cy="128" rx="240" ry="55"/><ellipse cx="825" cy="170" rx="155" ry="50"/></g></g>
+<path id="journey" d="M105 295 C195 173 295 140 385 148 S620 120 730 216 S820 295 860 295" fill="none" stroke="#f6ddb0" stroke-width="2" stroke-dasharray="5 10" opacity=".55"/>
+<g id="craft" style="transform:translate(105px,295px)"><g class="craft-bob"><ellipse cx="0" cy="24" rx="31" ry="5" fill="#162b37" opacity=".22"/><path d="M-40 0L-13-4 2-17 13-17 9-4 29-2 41 4 27 9H-19L-36 5Z" fill="#edf4ea" stroke="#17343f" stroke-width="2"/><path d="M-6 6L11 22H1L-16 8Z" fill="#d6e3dc" stroke="#17343f" stroke-width="1.5"/><path d="M-30 1L-40-14H-32L-15-1Z" fill="#7da8b7" stroke="#17343f" stroke-width="1.5"/><path d="M14-3H24L31 1H14Z" fill="#2d6d8d"/><path d="M-30 5H27" stroke="#d39848" stroke-width="2"/></g></g>
+<g font-family="system-ui,sans-serif" font-size="11" fill="#e8f3ec" letter-spacing="1"><text x="16" y="388">SKYHAVEN BASE</text><text x="797" y="388">RESEARCH STATION</text></g>
+</svg>
+<div class="scene-overlay"><span id="sceneIndex">SCENE 01</span><h2 id="sceneTitle">Skyhaven base</h2><p id="sceneDetail"></p></div>
+<div class="scene-caption">ILLUSTRATIVE GAME WORLD · NOT ACTUAL TELEMETRY</div>
+</div>
+<div class="metrics"><div><span>EXPEDITION TIME</span><strong id="clock">00:00</strong></div><div><span>STORY ROUTE</span><strong id="route">ISLAND</strong></div><div><span>CREW CONFIDENCE</span><strong id="confidence">60%</strong></div><div><span>DECISIONS</span><strong id="turn">00</strong></div></div>
+</section>
+<aside class="radio-panel"><div class="panel-head"><span><i></i> SCENARIO RADIO</span><button id="voice" type="button" aria-pressed="false">VOICE OFF</button></div><div class="active-station"><small>ACTIVE PLAYER STATION</small><strong id="station"></strong><p id="stationSubtitle"></p></div><div id="history" role="log" aria-live="polite"></div><div class="radio-footer">Contextual scripted characters · optional device speech</div></aside>
+</div>
+<section class="decisions"><div class="panel-head"><span>YOUR NEXT DECISION</span><button id="restart" type="button">↻ RESTART SCENARIO</button></div><div id="choices"></div><p class="hint">Each choice advances the fictional world clock. Some choices change the route or ending; review actions preserve the current scene while time moves.</p></section>
+<footer>UHF Co-Pilot · Built-in simulator v0.1 · Fictional entertainment, not flight training.</footer>
+</main><script type="module" src="./scene.mjs"></script></body></html>
