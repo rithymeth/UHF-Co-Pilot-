@@ -1,4 +1,5 @@
 import type { PresetId } from '../data/presets';
+import type { StationContext } from '../data/playerStations';
 import type { NormalizedCropRect } from './frameMath';
 
 export type CommsDirection = 'TX' | 'RX' | 'SYS';
@@ -20,6 +21,7 @@ export interface MissionLogExport {
   exportedAt: string;
   session: {
     presetId: PresetId;
+    stationContext?: StationContext;
     presetName: string;
     wingmanCallsign: string;
     leadCallsign: string;
