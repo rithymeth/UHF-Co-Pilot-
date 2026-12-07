@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/ws/live",
+      "destination": "/api/live"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/live"
+    }
+  ]
+}
