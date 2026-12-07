@@ -24,7 +24,8 @@ import { StationConsole } from './components/StationConsole';
 import { DEFAULT_STATION, getStation, getStationPreset, normalizeStation, type StationContext } from './data/playerStations';
 
 interface ServerWsMessage {
-  type: 'ready' | 'audio' | 'inputTranscript' | 'outputTranscript' | 'turnComplete' | 'interrupted' | 'error' | 'closed';
+  type: 'ready' | 'audio' | 'inputTranscript' | 'outputTranscript' | 'turnComplete' | 'interrupted' | 'error' | 'closed' | 'frame_ack' | 'scene_requested';
+  automatic?: boolean;
   data?: string;
   text?: string;
   message?: string;
@@ -60,6 +61,10 @@ export default function App() {
   const [fps, setFps] = useState<FpsOption>(1);
   const [crop, setCrop] = useState<NormalizedCropRect | null>(null);
   const [proactiveThreatCallouts, setProactiveThreatCallouts] = useState(true);
+  const [freshFrame, setFreshFrame] = useState(false);
+  const feedActiveRef = useRef(false);
+  const lastFrameAckRef = useRef(0);
+  const watchModeRef = useRef(proactiveThreatCallouts);
   const [dspSettings, setDspSettings] = useState<DspSettings>(INITIAL_DSP);
   const [brevityOpen, setBrevityOpen] = useState(false);
 
@@ -75,7 +80,7 @@ export default function App() {
         isoTime: now.toISOString(),
         direction: 'SYS',
         callsign: 'KNEEBOARD',
-        text: 'UHF transceiver standby on 305.400 MHz. Connect Radio to establish Gemini Live link, or run Test Radio Check to calibrate UHF DSP.',
+        text: 'Choose YOUR ROLE, connect radio, and share your game window to enable contextual simulator reports.',
         kind: 'status',
       },
     ];
@@ -95,6 +100,17 @@ export default function App() {
   const wsStateRef = useRef(wsState);
   const activeRxEntryIdRef = useRef<string | null>(null);
   const activeTxEntryIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setFreshFrame(feedActiveRef.current && Date.now() - lastFrameAckRef.current < 5000 && lastFrameAckRef.current > 0), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    watchModeRef.current = proactiveThreatCallouts;
+    const ws = wsRef.current;
+    if (ws?.readyState === WebSocket.OPEN && wsStateRef.current === 'READY') ws.send(JSON.stringify({type:'watch_mode',enabled:proactiveThreatCallouts}));
+  }, [proactiveThreatCallouts]);
 
   useEffect(() => {
     presetRef.current = preset;
@@ -217,6 +233,8 @@ export default function App() {
   const disconnectRadio = useCallback(
     (silent = false) => {
       connectionEpoch.current += 1;
+      lastFrameAckRef.current = 0;
+      setFreshFrame(false);
       wsStateRef.current = 'OFFLINE';
       if (wsRef.current) {
         wsRef.current.onclose = null;
@@ -285,7 +303,7 @@ export default function App() {
             presetId: activePreset.id,
             stationContext: activeContext,
             leadCallsign: safeCallsign,
-            proactiveVideo: proactiveThreatCallouts,
+            proactiveVideo: watchModeRef.current,
           })
         );
       };
@@ -302,12 +320,17 @@ export default function App() {
         if (msg.type === 'ready') {
           wsStateRef.current = 'READY';
           setWsState('READY');
+          ws.send(JSON.stringify({ type:'watch_mode', enabled:watchModeRef.current }));
           appendLog(
             'SYS',
             'KNEEBOARD',
             `Live simulator link established · ${getStation(activeContext.stationId).name} · ${activePreset.frequency}.`,
             'status'
           );
+        } else if (msg.type === 'frame_ack') {
+          if (feedActiveRef.current) { lastFrameAckRef.current = Date.now(); setFreshFrame(true); }
+        } else if (msg.type === 'scene_requested') {
+          appendLog('SYS', 'SCENE WATCH', msg.automatic ? 'Automatic simulator status requested.' : 'Current simulator status requested.', 'status');
         } else if (msg.type === 'audio' && msg.data) {
           rxPlayerRef.current?.enqueuePcm24k(msg.data);
         } else if (msg.type === 'inputTranscript' && msg.text) {
@@ -344,7 +367,7 @@ export default function App() {
         }
       };
     },
-    [appendLog, appendOrMergeTranscript, disconnectRadio, proactiveThreatCallouts]
+    [appendLog, appendOrMergeTranscript, disconnectRadio]
   );
 
   const handleToggleConnect = useCallback(() => {
@@ -435,9 +458,26 @@ export default function App() {
     };
   }, [brevityOpen, handlePttEnd, handlePttStart, isPttHeld]);
 
+  const handleFeedActiveChange = useCallback((active: boolean) => {
+    feedActiveRef.current = active;
+    if (!active) {
+      lastFrameAckRef.current = 0;
+      setFreshFrame(false);
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'feed_stop'}));
+    }
+  }, []);
+
+  const handleSceneCheck = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws?.readyState === WebSocket.OPEN && wsStateRef.current === 'READY' && feedActiveRef.current && lastFrameAckRef.current > 0 && Date.now() - lastFrameAckRef.current < 5000) {
+      ws.send(JSON.stringify({type:'scene_check'}));
+    }
+  }, []);
+
   const handleFrameCaptured = useCallback((base64Jpeg: string) => {
     const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN && wsStateRef.current === 'READY') {
+    if (feedActiveRef.current && ws && ws.readyState === WebSocket.OPEN && wsStateRef.current === 'READY' && ws.bufferedAmount < 512000) {
       ws.send(JSON.stringify({ type: 'video', data: base64Jpeg }));
     }
   }, []);
@@ -612,7 +652,7 @@ export default function App() {
         onOpenBrevity={() => setBrevityOpen(true)}
       />
 
-      <StationConsole context={stationContext} connected={wsState === 'READY'} onChange={handleStationChange} />
+      <StationConsole context={stationContext} connected={wsState === 'READY'} freshFrame={freshFrame} onSceneCheck={handleSceneCheck} onChange={handleStationChange} />
 
       {/* Role-based simulator workspace */}
       <main className="flex-1 min-h-0 p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
@@ -626,6 +666,7 @@ export default function App() {
             theme={theme}
             preset={preset}
             onFrameCaptured={handleFrameCaptured}
+            onFeedActiveChange={handleFeedActiveChange}
             onSystemMessage={(msg, kind) => appendLog('SYS', 'SENSOR', msg, kind ?? 'status')}
           />
         </div>
@@ -657,9 +698,7 @@ export default function App() {
                 appendLog(
                   'SYS',
                   'KNEEBOARD',
-                  `Proactive threat callouts ${next ? 'enabled' : 'disabled'}${
-                    wsStateRef.current === 'READY' ? ' (reconnect to apply).' : '.'
-                  }`,
+                  `Scene Watch ${next ? 'enabled' : 'disabled'}.`,
                   'status'
                 );
                 return next;
