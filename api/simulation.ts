@@ -1,0 +1,108 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { GoogleGenAI } from '@google/genai';
+import { directorInstruction, isRole, parseSimulation, resolveAction, SIM_SCHEMA, type PlayerRole, type SimEnvelope, type SimState } from '../src/data/dynamicSimulation.js';
+
+const MAX_BODY = 24_000;
+const MAX_TURNS = 40;
+const TTL = 30 * 60 * 1000;
+type SignedState = {sessionId:string;role:PlayerRole;turn:number;state:SimState;expires:number};
+function signature(payload:string,secret:string) {
+  return createHmac('sha256',secret).update(payload).digest('base64url');
+}
+function seal(value:SignedState,secret:string):string {
+  const p=Buffer.from(JSON.stringify(value)).toString('base64url');
+  return p+'.'+signature(p,secret);
+}
+function unseal(token:unknown,secret:string):SignedState {
+  if(typeof token!=='string'||token.length>MAX_BODY) throw new Error('Invalid session');
+  const [p,s,...rest]=token.split('.');
+  if(!p||!s||rest.length) throw new Error('Invalid session');
+  const a=Buffer.from(s),b=Buffer.from(signature(p,secret));
+  if(a.length!==b.length||!timingSafeEqual(a,b)) throw new Error('Invalid session signature');
+  const v=JSON.parse(Buffer.from(p,'base64url').toString('utf8')) as SignedState;
+  if(!isRole(v.role)||typeof v.sessionId!=='string'||!Number.isInteger(v.turn)||v.turn<0||v.turn>=MAX_TURNS||v.expires<Date.now()) throw new Error('Session expired or invalid');
+  return {...v,state:parseSimulation(v.state)};
+}
+function reply(res:ServerResponse,status:number,body:unknown) {
+  res.statusCode=status;
+  res.setHeader('Content-Type','application/json; charset=utf-8');
+  res.setHeader('Cache-Control','no-store');
+  res.end(JSON.stringify(body));
+}
+async function readBody(req:IncomingMessage):Promise<Record<string,unknown>> {
+  const existing=(req as IncomingMessage & {body?:unknown}).body;
+  let body:unknown=existing;
+  if(existing===undefined) {
+    let raw='';
+    for await(const chunk of req) {
+      raw+=String(chunk);
+      if(Buffer.byteLength(raw)>MAX_BODY) throw new Error('Request too large');
+    }
+    body=JSON.parse(raw);
+  } else if(typeof existing==='string') body=JSON.parse(existing);
+  if(!body||typeof body!=='object'||Array.isArray(body)||Buffer.byteLength(JSON.stringify(body))>MAX_BODY) throw new Error('Invalid request body');
+  return body as Record<string,unknown>;
+}
+const localRate = new Map<string,{count:number;until:number}>();
+function admit(key:string):boolean {
+  const now=Date.now();
+  if(localRate.size>1000) for(const [k,v] of localRate) if(v.until<now) localRate.delete(k);
+  if(localRate.size>1500&&!localRate.has(key)) return false;
+  const v=localRate.get(key);
+  if(!v||v.until<now) {localRate.set(key,{count:1,until:now+60_000});return true;}
+  return ++v.count<=12;
+}
+function originAllowed(req:IncomingMessage):boolean {
+  const origin=req.headers.origin;
+  const hosts=[process.env.APP_URL,process.env.VERCEL_URL,process.env.VERCEL_BRANCH_URL,process.env.VERCEL_PROJECT_PRODUCTION_URL];
+  if(process.env.NODE_ENV!=='production'&&!process.env.VERCEL) hosts.push('http://localhost:3000','http://127.0.0.1:3000');
+  return typeof origin==='string' && hosts.some(v=>{
+    if(!v)return false;
+    try{return new URL(v.includes('://')?v:'https://'+v).origin===origin;}catch{return false;}
+  });
+}
+export default async function handler(req:IncomingMessage,res:ServerResponse) {
+  if(req.method!=='POST') {res.setHeader('Allow','POST');return reply(res,405,{error:'Use POST.'});}
+  if(!originAllowed(req)) return reply(res,403,{error:'Request origin is not allowed.'});
+  // Require an operator-configured access code; an origin check alone is not authentication.
+  const apiKey=process.env.GEMINI_API_KEY?.trim();
+  const access=process.env.SIM_ACCESS_CODE?.trim();
+  if(!apiKey||!access) return reply(res,503,{error:'Configure GEMINI_API_KEY and SIM_ACCESS_CODE on the server.'});
+  const provided=req.headers['x-sim-access'];
+  const a=Buffer.from(typeof provided==='string'?provided:''), b=Buffer.from(access);
+  if(a.length!==b.length||!timingSafeEqual(a,b)) return reply(res,401,{error:'Enter the simulation access code.'});
+  const ip=String(req.headers['x-vercel-forwarded-for']??req.socket.remoteAddress??'unknown').slice(0,128);
+  if(!admit(ip)) return reply(res,429,{error:'Too many requests. Try again in a minute.'});
+  const secret=createHmac('sha256',apiKey).update('uhf-dynamic-simulation-v1').digest('hex');
+  let role:PlayerRole,sessionId:string,turn:number,previous:SimState|null=null,action:string;
+  try {
+    const body=await readBody(req);
+    if(body.mode==='start') {
+      if(!isRole(body.role)) throw new Error('Choose a valid player role');
+      role=body.role;sessionId=randomUUID();turn=0;
+      action='START: create a fresh fictional episode. Variation seed: '+sessionId;
+    } else if(body.mode==='turn') {
+      const signed=unseal(body.token,secret);
+      role=signed.role;sessionId=signed.sessionId;turn=signed.turn+1;previous=signed.state;
+      action=resolveAction(previous,body.actionId,body.text);
+    } else throw new Error('Invalid request mode');
+  }catch(e){return reply(res,400,{error:e instanceof Error?e.message:'Invalid request'});}
+  try {
+    const ai=new GoogleGenAI({apiKey});
+    const model=process.env.GEMINI_SIM_MODEL?.trim()||'gemini-2.5-flash';
+    const response=await ai.models.generateContent({
+      model,
+      contents:JSON.stringify({turn,previous,action}),
+      config:{systemInstruction:directorInstruction(role),responseMimeType:'application/json',responseJsonSchema:SIM_SCHEMA,maxOutputTokens:2400,temperature:0.9}
+    });
+    const state=parseSimulation(JSON.parse(response.text??''));
+    if(turn>=MAX_TURNS-1) {state.ended=true;state.choices=[];}
+    const token=seal({sessionId,role,turn,state,expires:Date.now()+TTL},secret);
+    const result:SimEnvelope={sessionId,role,turn,state,token,model};
+    return reply(res,200,result);
+  }catch{
+    // Do not return SDK errors or credential-bearing request details to the browser.
+    return reply(res,502,{error:'Gemini could not generate a valid scene. Check model access, quota and server configuration, then retry.'});
+  }
+}
