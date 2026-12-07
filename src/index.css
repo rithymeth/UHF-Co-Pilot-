@@ -155,3 +155,32 @@ input[type="range"].uhf-slider:focus-visible {
 .uhf-scroll::-webkit-scrollbar-thumb:hover {
   background: var(--phosphor);
 }
+
+/* Cockpit V2: player station is the primary navigation, not a hidden preset. */
+.station-console {
+  display:grid; grid-template-columns:minmax(190px,1.05fr) minmax(200px,1.15fr) minmax(240px,1.4fr) minmax(180px,1fr);
+  gap:12px; margin:14px 14px 0; padding:14px; border:1px solid var(--border-strong);
+  background:linear-gradient(130deg,var(--bg-panel-elevated),var(--bg-panel) 55%); min-width:0;
+}
+.station-ident,.station-controls,.station-network,.station-monitor { min-width:0; display:flex; flex-direction:column; gap:7px; }
+.station-eyebrow,.station-label,.station-controls label { color:var(--text-muted); font-size:10px; font-weight:700; letter-spacing:.1em; }
+.station-ident h2 { color:var(--phosphor); font-family:"Chakra Petch",monospace; font-weight:700; font-size:clamp(20px,2vw,29px); line-height:1.15; margin:3px 0; }
+.station-subtitle,.station-actors,.station-monitor-row,.station-monitor small { font-size:11px; line-height:1.5; }
+.station-subtitle,.station-monitor small {color:var(--text-muted);}
+.station-light {display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--text-muted);margin-right:4px}
+.station-light[data-on="true"] {background:var(--phosphor);box-shadow:0 0 8px var(--phosphor);}
+.station-controls select { width:100%; min-height:38px; padding:7px 10px; color:var(--text-primary); background:var(--bg-inset); border:1px solid var(--border-strong); font:inherit; font-size:12px; cursor:pointer; color-scheme:dark;}
+.station-controls select#player-station {border-color:var(--phosphor); font-weight:700; color:var(--phosphor);}
+.station-channel-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+.station-channel-grid button,.station-scene-check { min-height:36px; padding:6px 8px; border:1px solid var(--border-strong); background:var(--bg-inset); color:var(--text-primary); font-size:10px; font-weight:700; cursor:pointer;}
+.station-channel-grid button[aria-pressed="true"] {background:var(--phosphor-soft);border-color:var(--phosphor);color:var(--phosphor);}
+.station-channel-grid button:hover,.station-scene-check:hover:not(:disabled) {border-color:var(--phosphor);}
+.station-console :is(button,select):focus-visible {outline:2px solid var(--phosphor);outline-offset:2px;}
+.station-actors span {color:var(--text-muted);font-size:9px;display:block;}
+.station-monitor-row i {display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--text-muted);margin-right:5px;}
+.station-feed-status {color:var(--text-muted);font-size:11px;}
+.station-feed-status[data-fresh="true"] {color:var(--phosphor);}
+.station-scene-check:disabled {opacity:.45;cursor:not-allowed;}
+.station-scene-check {color:var(--phosphor);border-color:var(--phosphor);font-size:11px;}
+@media(max-width:1150px){.station-console{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:620px){.station-console{grid-template-columns:minmax(0,1fr);margin:10px 10px 0;padding:12px;}.station-ident h2{font-size:24px;}}
