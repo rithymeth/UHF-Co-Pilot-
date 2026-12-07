@@ -86,6 +86,7 @@ export function createLiveServer(): http.Server {
     type LiveSession = Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
     let session: LiveSession | null = null;
     let isClosing = false;
+    let isConnecting = false;
 
     const closeSession = () => {
       if (session) {
@@ -116,6 +117,7 @@ export function createLiveServer(): http.Server {
           return;
         }
 
+        if (isClosing || isConnecting) return;
         closeSession();
 
         const preset = getPresetById(msg.presetId);
@@ -123,8 +125,10 @@ export function createLiveServer(): http.Server {
         const systemInstruction = buildSystemInstruction(preset.id, callsign);
         const enableProactive = msg.proactiveVideo !== false;
 
+        isConnecting = true;
+        let upstreamClosed = false;
         try {
-          session = await getLiveAi().live.connect({
+          const nextSession = await getLiveAi().live.connect({
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
@@ -143,16 +147,6 @@ export function createLiveServer(): http.Server {
                 : {}),
             },
             callbacks: {
-              onopen: () => {
-                if (!isClosing) {
-                  safeSend(clientWs, {
-                    type: 'ready',
-                    presetId: preset.id,
-                    wingmanCallsign: preset.callsign,
-                    voiceName: preset.voiceName,
-                  });
-                }
-              },
               onmessage: (message: LiveServerMessage) => {
                 if (isClosing) return;
                 const content = message.serverContent;
@@ -199,16 +193,30 @@ export function createLiveServer(): http.Server {
                 safeSend(clientWs, { type: 'error', message: errMsg });
               },
               onclose: () => {
+                upstreamClosed = true;
                 if (!isClosing) {
                   safeSend(clientWs, { type: 'closed' });
                 }
               },
             },
           });
+          if (isClosing || upstreamClosed) {
+            nextSession.close();
+            return;
+          }
+          session = nextSession;
+          safeSend(clientWs, {
+            type: 'ready',
+            presetId: preset.id,
+            wingmanCallsign: preset.callsign,
+            voiceName: preset.voiceName,
+          });
         } catch (err) {
           const message =
             err instanceof Error ? err.message : 'Failed to connect to Gemini Live API.';
           safeSend(clientWs, { type: 'error', message });
+        } finally {
+          isConnecting = false;
         }
         return;
       }
