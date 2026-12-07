@@ -56,7 +56,10 @@ interface ClientUpdateContextMessage {
   leadCallsign: string;
 }
 
+type SceneControlMessage = { type: 'scene_check' | 'feed_stop' } | { type: 'watch_mode'; enabled: boolean };
+
 type ClientWsMessage =
+  | SceneControlMessage
   | ClientInitMessage
   | ClientAudioMessage
   | ClientVideoMessage
@@ -78,7 +81,8 @@ export function createLiveServer(): http.Server {
       ok: true,
       transport: 'websocket',
       liveApiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      stationProtocol: 2,
+      stationProtocol: 3,
+      sceneCheck: true,
     });
   });
 
@@ -95,6 +99,27 @@ export function createLiveServer(): http.Server {
     let isClosing = false;
     let initialized = false;
     let setupComplete = false;
+    let watchEnabled = false;
+    let lastFrameAt = 0;
+    let lastUserInput = 0;
+    let lastSceneCheck = 0;
+    let busyUntil = 0;
+    let lastFrameData = '';
+    const askScene = (automatic: boolean) => {
+      const now = Date.now();
+      if (!session || !setupComplete || !lastFrameAt || now - lastFrameAt > 5000) {
+        if (!automatic) safeSend(clientWs, { type: 'error', message: 'No current simulator frame. Share your game window first.' });
+        return;
+      }
+      if (now < busyUntil || (automatic && (now - lastUserInput < 8000 || now - lastSceneCheck < 20000))) {
+        if (!automatic) safeSend(clientWs, { type: 'error', message: 'Radio is busy. Try again after the current turn.' });
+        return;
+      }
+      lastSceneCheck = now;
+      busyUntil = now + 20000;
+      session.sendRealtimeInput({ text: automatic ? 'Simulator scene check: report only a clear new non-operational status observation from the latest shared game frame, using the selected fictional radio speaker. If nothing new is readable, remain silent if possible; do not speculate.' : 'Simulator scene report: briefly describe the latest shared game frame and broad scenario status, using the selected fictional radio speaker. Say what is unknown. No real-world operational instructions.' });
+      safeSend(clientWs, { type: 'scene_requested', automatic });
+    };
     const deadline = setTimeout(() => clientWs.close(1000, 'Session expired'), 4 * 60 * 1000);
     let windowStart = Date.now();
     let messageCount = 0;
@@ -140,8 +165,9 @@ export function createLiveServer(): http.Server {
         const context = normalizeStation(msg.stationContext);
         const preset = getStationPreset(context);
         const callsign = sanitizeCallsign(msg.leadCallsign);
-        const enableProactive = msg.proactiveVideo !== false;
-        const systemInstruction = buildStationInstruction(context, callsign, enableProactive);
+        const enableProactive = msg.proactiveVideo === true;
+        watchEnabled = enableProactive;
+        const systemInstruction = buildStationInstruction(context, callsign, true) + '\nAutomatic scene checks are explicitly requested by the application. Otherwise respond to player messages; do not start unrelated turns.';
 
         try {
           const liveAi = createLiveClient();
@@ -159,9 +185,6 @@ export function createLiveServer(): http.Server {
               systemInstruction,
               inputAudioTranscription: {},
               outputAudioTranscription: {},
-              ...(enableProactive
-                ? { proactivity: { proactiveAudio: true, proactiveVideo: true } }
-                : {}),
             },
             callbacks: {
               onopen: () => {},
@@ -175,6 +198,7 @@ export function createLiveServer(): http.Server {
                 if (!content) return;
 
                 if (content.interrupted) {
+                  busyUntil = 0;
                   safeSend(clientWs, { type: 'interrupted' });
                 }
 
@@ -202,6 +226,7 @@ export function createLiveServer(): http.Server {
                 }
 
                 if (content.turnComplete) {
+                  busyUntil = 0;
                   safeSend(clientWs, { type: 'turnComplete' });
                 }
               },
@@ -238,21 +263,37 @@ export function createLiveServer(): http.Server {
 
       try {
         if (msg.type === 'audio' && typeof msg.data === 'string') {
+          lastUserInput = Date.now();
+          busyUntil = lastUserInput + 4000;
           session.sendRealtimeInput({
             audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' },
           });
         } else if (msg.type === 'video' && typeof msg.data === 'string') {
-          session.sendRealtimeInput({
-            video: { data: msg.data, mimeType: 'image/jpeg' },
-          });
+          const now = Date.now();
+          if (now - lastFrameAt < 1000 || msg.data.length > 2 * 1024 * 1024) return;
+          const changed = msg.data !== lastFrameData;
+          session.sendRealtimeInput({ video: { data: msg.data, mimeType: 'image/jpeg' } });
+          lastFrameAt = now;
+          lastFrameData = msg.data;
+          safeSend(clientWs, { type: 'frame_ack' });
+          if (watchEnabled && changed) askScene(true);
+        } else if (msg.type === 'feed_stop') {
+          lastFrameAt = 0;
+          lastFrameData = '';
+        } else if (msg.type === 'watch_mode') {
+          watchEnabled = msg.enabled === true;
+        } else if (msg.type === 'scene_check') {
+          askScene(false);
         } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
-          session.sendRealtimeInput({ text: msg.text.trim() });
+          lastUserInput = Date.now();
+          busyUntil = lastUserInput + 20000;
+          session.sendRealtimeInput({ text: msg.text.trim().slice(0, 2000) });
         } else if (msg.type === 'update_context' && typeof msg.presetId === 'string' && typeof msg.leadCallsign === 'string') {
           safeSend(clientWs, { type: 'error', message: 'Reconnect the radio to change player station or callsign.' });
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to transmit to Live API.';
-        safeSend(clientWs, { type: 'error', message });
+        safeSend(clientWs, { type: 'error', message: message.replaceAll(process.env.GEMINI_API_KEY || '\u0000', '[redacted]') });
       }
     });
 
