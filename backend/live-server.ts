@@ -4,20 +4,23 @@ import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
 import type { LiveServerMessage } from '@google/genai';
-import { buildSystemInstruction, getPresetById, sanitizeCallsign } from '../src/data/presets';
-import type { PresetId } from '../src/data/presets';
+import { buildSystemInstruction, getPresetById, sanitizeCallsign } from '../src/data/presets.js';
+import type { PresetId } from '../src/data/presets.js';
 
 
-// Live API (BidiGenerateContent) requires v1beta; module-scope singleton client
-const liveAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
+// Keep the HTTP server importable even without provider credentials.
+let liveAi: GoogleGenAI | undefined;
+function getLiveAi(): GoogleGenAI {
+  return liveAi ??= new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
     },
-  },
-});
+  });
+}
 
 interface ClientInitMessage {
   type: 'init';
@@ -64,7 +67,7 @@ export function createLiveServer(): http.Server {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
 
-  app.get('/api/health', (_req, res) => {
+  app.get(['/api/health', '/api/live'], (_req, res) => {
     res.json({
       ok: true,
       liveApiConfigured: Boolean(process.env.GEMINI_API_KEY),
@@ -80,7 +83,7 @@ export function createLiveServer(): http.Server {
     const origin = request.headers.origin;
     const allowed = process.env.APP_URL;
     if (allowed && origin !== new URL(allowed).origin) { clientWs.close(1008, 'Origin not allowed'); return; }
-    type LiveSession = Awaited<ReturnType<typeof liveAi.live.connect>>;
+    type LiveSession = Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
     let session: LiveSession | null = null;
     let isClosing = false;
 
@@ -121,7 +124,7 @@ export function createLiveServer(): http.Server {
         const enableProactive = msg.proactiveVideo !== false;
 
         try {
-          session = await liveAi.live.connect({
+          session = await getLiveAi().live.connect({
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
