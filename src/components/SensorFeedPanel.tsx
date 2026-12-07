@@ -3,16 +3,19 @@ import { Crop, Monitor, MonitorOff, RotateCcw, Crosshair } from 'lucide-react';
 import {
   computeOutputFrameDimensions,
   normalizeCropBox,
+  type MediaResolutionOption,
   type NormalizedCropRect,
 } from '../utils/frameMath';
 
 import type { RolePreset } from '../data/presets';
 
-export type FpsOption = 0.5 | 1 | 2;
+export type FpsOption = 0.25 | 0.5 | 1;
 
 interface SensorFeedPanelProps {
   fps: FpsOption;
   onFpsChange: (fps: FpsOption) => void;
+  mediaResolution: MediaResolutionOption;
+  onMediaResolutionChange: (res: MediaResolutionOption) => void;
   crop: NormalizedCropRect | null;
   onCropChange: (crop: NormalizedCropRect | null) => void;
   isLiveConnected: boolean;
@@ -190,6 +193,8 @@ function drawHudCalibrationPattern(
 export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
   fps,
   onFpsChange,
+  mediaResolution,
+  onMediaResolutionChange,
   crop,
   onCropChange,
   isLiveConnected,
@@ -347,7 +352,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
 
       if (!sourceEl || natW <= 0 || natH <= 0) return;
 
-      const dims = computeOutputFrameDimensions(natW, natH, cropRef.current, 1024);
+      const dims = computeOutputFrameDimensions(natW, natH, cropRef.current);
       if (offscreen.width !== dims.outputWidth || offscreen.height !== dims.outputHeight) {
         offscreen.width = dims.outputWidth;
         offscreen.height = dims.outputHeight;
@@ -381,7 +386,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
 
   const effectiveCrop = dragBox ?? crop;
   const outputInfo = useMemo(
-    () => computeOutputFrameDimensions(sourceDims.w, sourceDims.h, effectiveCrop, 1024),
+    () => computeOutputFrameDimensions(sourceDims.w, sourceDims.h, effectiveCrop),
     [sourceDims.w, sourceDims.h, effectiveCrop]
   );
 
@@ -617,13 +622,13 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
         </button>
       </div>
 
-      {/* FPS Selector */}
+      {/* FPS Selector (0.25 / 0.5 / 1.0 FPS Live API Cap) */}
       <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-panel)' }}>
         <div className="flex items-center justify-between text-[11px] font-mono-tabular">
           <span className="uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            Frame Sample Rate
+            Frame Sample Rate (Max 1.0)
           </span>
-          <span style={{ color: 'var(--text-primary)' }}>{fps.toFixed(1)} FPS</span>
+          <span style={{ color: 'var(--text-primary)' }}>{fps} FPS</span>
         </div>
         <div
           className="grid grid-cols-3 border"
@@ -631,7 +636,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
           role="group"
           aria-label="Frame Sample Rate"
         >
-          {([0.5, 1, 2] as FpsOption[]).map((rate) => {
+          {([0.25, 0.5, 1] as FpsOption[]).map((rate) => {
             const selected = fps === rate;
             return (
               <button
@@ -645,21 +650,55 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
                   color: selected ? 'var(--text-on-phosphor)' : 'var(--text-muted)',
                 }}
               >
-                {rate.toFixed(1)} FPS
+                {rate === 0.25 ? '0.25 FPS' : `${rate.toFixed(1)} FPS`}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Region Crop Controls */}
+      {/* Media Resolution & Region Crop Controls */}
       <div className="space-y-2 pt-1 border-t" style={{ borderColor: 'var(--border-panel)' }}>
         <div className="flex items-center justify-between text-[11px] font-mono-tabular">
+          <span className="uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Media Resolution
+          </span>
+          <span className="uppercase" style={{ color: 'var(--phosphor)' }}>
+            {mediaResolution}
+          </span>
+        </div>
+        <div
+          className="grid grid-cols-3 border"
+          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-inset)' }}
+          role="group"
+          aria-label="Media Resolution"
+        >
+          {(['low', 'medium', 'high'] as MediaResolutionOption[]).map((res) => {
+            const selected = mediaResolution === res;
+            return (
+              <button
+                key={res}
+                type="button"
+                onClick={() => onMediaResolutionChange(res)}
+                aria-pressed={selected}
+                className="py-1 text-[11px] font-mono-tabular font-semibold tracking-wider uppercase transition-colors whitespace-nowrap cursor-pointer"
+                style={{
+                  backgroundColor: selected ? 'var(--phosphor)' : 'transparent',
+                  color: selected ? 'var(--text-on-phosphor)' : 'var(--text-muted)',
+                }}
+              >
+                {res}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] font-mono-tabular pt-1">
           <span className="uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             HUD / RWR Region Crop
           </span>
           <span style={{ color: crop ? 'var(--phosphor)' : 'var(--text-muted)' }}>
-            {crop ? 'CROPPED' : 'FULL FRAME'}
+            {crop ? 'CROPPED (≤1024W)' : 'NATIVE (≤768)'}
           </span>
         </div>
 
@@ -726,7 +765,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
           >
             {activeFeed
               ? `${outputInfo.outputWidth} × ${outputInfo.outputHeight} px · Q75`
-              : '1024 max W · Q75'}
+              : '768×768 opt · Q75'}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">

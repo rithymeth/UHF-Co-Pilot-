@@ -5,31 +5,54 @@ import {
   sanitizeCallsign,
   type PresetId,
   type QuickChip,
+  type VoiceId,
 } from './data/presets';
 import { UhfRxPlayer, type DspSettings } from './audio/radioDsp';
 import { TxMicEngine } from './audio/txMicEngine';
-import type { NormalizedCropRect } from './utils/frameMath';
+import type { MediaResolutionOption, NormalizedCropRect } from './utils/frameMath';
 import {
   buildMissionLogExport,
   formatClockTimestamp,
+  formatElapsedTime,
   formatExportFilename,
+  generateSessionId,
   shouldTriggerSpacePtt,
   type CommsDirection,
   type CommsLogEntry,
+  type TranscriptSource,
 } from './utils/missionLog';
-import { TopBar, type LinkStatus } from './components/TopBar';
+import { TopBar, type LinkStatus, type ResumeStatus } from './components/TopBar';
 import { SensorFeedPanel, type FpsOption } from './components/SensorFeedPanel';
 import { RadioDeckPanel } from './components/RadioDeckPanel';
 import { CommsLogPanel } from './components/CommsLogPanel';
 import { BrevityModal } from './components/BrevityModal';
+import { buildMissionSummarySnapshot } from './utils/missionSummary';
 
 interface ServerWsMessage {
-  type: 'ready' | 'audio' | 'inputTranscript' | 'outputTranscript' | 'turnComplete' | 'interrupted' | 'error' | 'closed';
+  type:
+    | 'ready'
+    | 'audio'
+    | 'inputTranscript'
+    | 'outputTranscript'
+    | 'turnComplete'
+    | 'interrupted'
+    | 'resumptionUpdate'
+    | 'goAway'
+    | 'error'
+    | 'closed';
   data?: string;
   text?: string;
   message?: string;
+  model?: string;
   wingmanCallsign?: string;
   voiceName?: string;
+  resumed?: boolean;
+  vadMode?: 'manual' | 'auto';
+  handle?: string | null;
+  resumable?: boolean;
+  timeLeft?: string | null;
+  code?: number;
+  reason?: string;
 }
 
 const INITIAL_DSP: DspSettings = {
@@ -47,9 +70,16 @@ export default function App() {
   const [theme, setTheme] = useState<'green' | 'amber'>('green');
   const [scanlines, setScanlines] = useState(true);
   const [presetId, setPresetId] = useState<PresetId>('rio');
+  const [voiceName, setVoiceName] = useState<VoiceId>(() => getPresetById('rio').voiceName);
   const [leadCallsign, setLeadCallsign] = useState(DEFAULT_LEAD_CALLSIGN);
 
   const [wsState, setWsState] = useState<'OFFLINE' | 'CONNECTING' | 'READY'>('OFFLINE');
+  const [resumeStatus, setResumeStatus] = useState<ResumeStatus>('IDLE');
+  const [activeModel, setActiveModel] = useState('gemini-4-live');
+  const [sessionId, setSessionId] = useState<string>(() => generateSessionId());
+  const [sessionStartedAt, setSessionStartedAt] = useState<string>(() => new Date().toISOString());
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
   const [isPttHeld, setIsPttHeld] = useState(false);
   const [hotMic, setHotMic] = useState(false);
   const [hotMicGateOpen, setHotMicGateOpen] = useState(false);
@@ -58,6 +88,7 @@ export default function App() {
   const [isTestingSquelch, setIsTestingSquelch] = useState(false);
 
   const [fps, setFps] = useState<FpsOption>(1);
+  const [mediaResolution, setMediaResolution] = useState<MediaResolutionOption>('medium');
   const [crop, setCrop] = useState<NormalizedCropRect | null>(null);
   const [proactiveThreatCallouts, setProactiveThreatCallouts] = useState(true);
   const [dspSettings, setDspSettings] = useState<DspSettings>(INITIAL_DSP);
@@ -65,6 +96,10 @@ export default function App() {
 
   const [txAnalyser, setTxAnalyser] = useState<AnalyserNode | null>(null);
   const [rxAnalyser, setRxAnalyser] = useState<AnalyserNode | null>(null);
+  const [manualObjectiveOverrides, setManualObjectiveOverrides] = useState<Record<string, boolean>>({});
+  const [customObjectives, setCustomObjectives] = useState<
+    Array<{ id: string; label: string; completed: boolean }>
+  >([]);
 
   const [logEntries, setLogEntries] = useState<CommsLogEntry[]>(() => {
     const now = new Date();
@@ -75,7 +110,8 @@ export default function App() {
         isoTime: now.toISOString(),
         direction: 'SYS',
         callsign: 'KNEEBOARD',
-        text: 'UHF transceiver standby on 305.400 MHz. Connect Radio to establish Gemini Live link, or run Test Radio Check to calibrate UHF DSP.',
+        source: 'system',
+        text: 'UHF transceiver standby on 305.400 MHz. Connect Radio for gemini-4-live link (compression + auto-resume armed), or run Test Radio Check.',
         kind: 'status',
       },
     ];
@@ -87,14 +123,25 @@ export default function App() {
   const rxPlayerRef = useRef<UhfRxPlayer | null>(null);
   const txMicRef = useRef<TxMicEngine | null>(null);
   const presetRef = useRef(preset);
+  const voiceRef = useRef(voiceName);
   const leadCallsignRef = useRef(leadCallsign);
   const wsStateRef = useRef(wsState);
+  const hotMicRef = useRef(hotMic);
+  const mediaResRef = useRef(mediaResolution);
+  const proactiveRef = useRef(proactiveThreatCallouts);
+  const resumptionHandleRef = useRef<string | null>(null);
+  const intentionalDisconnectRef = useRef(false);
+  const autoResumeTimerRef = useRef<number | null>(null);
   const activeRxEntryIdRef = useRef<string | null>(null);
   const activeTxEntryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     presetRef.current = preset;
   }, [preset]);
+
+  useEffect(() => {
+    voiceRef.current = voiceName;
+  }, [voiceName]);
 
   useEffect(() => {
     leadCallsignRef.current = leadCallsign;
@@ -104,12 +151,34 @@ export default function App() {
     wsStateRef.current = wsState;
   }, [wsState]);
 
+  useEffect(() => {
+    hotMicRef.current = hotMic;
+  }, [hotMic]);
+
+  useEffect(() => {
+    mediaResRef.current = mediaResolution;
+  }, [mediaResolution]);
+
+  useEffect(() => {
+    proactiveRef.current = proactiveThreatCallouts;
+  }, [proactiveThreatCallouts]);
+
+  // Live sortie elapsed timer
+  useEffect(() => {
+    if (wsState !== 'READY') return;
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [wsState]);
+
   const appendLog = useCallback(
     (
       direction: CommsDirection,
       callsign: string,
       text: string,
-      kind: CommsLogEntry['kind'] = 'voice'
+      kind: CommsLogEntry['kind'] = 'voice',
+      source?: TranscriptSource
     ) => {
       const now = new Date();
       const entry: CommsLogEntry = {
@@ -119,6 +188,7 @@ export default function App() {
         direction,
         callsign,
         text,
+        source,
         kind,
       };
       setLogEntries((prev) => [...prev, entry]);
@@ -146,6 +216,7 @@ export default function App() {
             isoTime: now.toISOString(),
             direction,
             callsign,
+            source: direction === 'RX' ? 'live_api' : 'voice',
             text: cleaned.trimStart(),
             kind: 'voice',
           },
@@ -169,7 +240,7 @@ export default function App() {
     []
   );
 
-  // Initialize RxPlayer once
+  // Initialize RxPlayer and TxMicEngine once
   useEffect(() => {
     const player = new UhfRxPlayer(INITIAL_DSP, (active) => {
       setIsRxPlaying(active);
@@ -186,13 +257,17 @@ export default function App() {
       onHotMicGateChange: (open) => {
         setHotMicGateOpen(open);
         if (open) {
-          rxPlayerRef.current?.interrupt();
+          rxPlayerRef.current?.interrupt(true);
         }
       },
     });
     txMicRef.current = mic;
 
     return () => {
+      if (autoResumeTimerRef.current !== null) {
+        window.clearTimeout(autoResumeTimerRef.current);
+      }
+      intentionalDisconnectRef.current = true;
       mic.stop();
       player.dispose();
       wsRef.current?.close();
@@ -210,7 +285,16 @@ export default function App() {
   }, [hotMic, noiseGateThreshold]);
 
   const disconnectRadio = useCallback(
-    (silent = false) => {
+    (silent = false, preserveResumption = false) => {
+      if (autoResumeTimerRef.current !== null) {
+        window.clearTimeout(autoResumeTimerRef.current);
+        autoResumeTimerRef.current = null;
+      }
+      if (!preserveResumption) {
+        intentionalDisconnectRef.current = true;
+        resumptionHandleRef.current = null;
+        setResumeStatus('IDLE');
+      }
       if (wsRef.current) {
         wsRef.current.onclose = null;
         wsRef.current.onerror = null;
@@ -219,28 +303,51 @@ export default function App() {
         wsRef.current = null;
       }
       txMicRef.current?.setPttActive(false);
-      txMicRef.current?.stop();
-      setTxAnalyser(null);
-      rxPlayerRef.current?.interrupt();
+      if (!preserveResumption) {
+        txMicRef.current?.stop();
+        setTxAnalyser(null);
+      }
+      rxPlayerRef.current?.interrupt(false);
       setIsPttHeld(false);
       setHotMicGateOpen(false);
       setWsState('OFFLINE');
       activeRxEntryIdRef.current = null;
       activeTxEntryIdRef.current = null;
       if (!silent) {
-        appendLog('SYS', 'KNEEBOARD', 'Radio link disconnected.', 'status');
+        appendLog('SYS', 'KNEEBOARD', 'Radio link disconnected.', 'status', 'system');
       }
     },
     [appendLog]
   );
 
   const connectRadio = useCallback(
-    async (targetPresetId?: PresetId, targetCallsign?: string) => {
-      disconnectRadio(true);
+    async (opts?: {
+      presetId?: PresetId;
+      leadCallsign?: string;
+      voiceName?: VoiceId;
+      mediaResolution?: MediaResolutionOption;
+      hotMic?: boolean;
+      proactiveVideo?: boolean;
+      resumeHandle?: string | null;
+    }) => {
+      const isResuming = Boolean(opts?.resumeHandle);
+      disconnectRadio(true, isResuming);
+      intentionalDisconnectRef.current = false;
       setWsState('CONNECTING');
+      setResumeStatus(isResuming ? 'RESUMING' : 'IDLE');
 
-      const activePreset = getPresetById(targetPresetId ?? presetRef.current.id);
-      const safeCallsign = sanitizeCallsign(targetCallsign ?? leadCallsignRef.current);
+      if (!isResuming) {
+        setSessionId(generateSessionId());
+        setSessionStartedAt(new Date().toISOString());
+        setElapsedSeconds(0);
+      }
+
+      const activePreset = getPresetById(opts?.presetId ?? presetRef.current.id);
+      const safeCallsign = sanitizeCallsign(opts?.leadCallsign ?? leadCallsignRef.current);
+      const chosenVoice = opts?.voiceName ?? voiceRef.current;
+      const chosenRes = opts?.mediaResolution ?? mediaResRef.current;
+      const chosenHotMic = opts?.hotMic ?? hotMicRef.current;
+      const chosenProactive = opts?.proactiveVideo ?? proactiveRef.current;
 
       // Initialize RX AudioContext on user gesture
       const rxChain = rxPlayerRef.current?.ensureInitialized();
@@ -249,17 +356,20 @@ export default function App() {
       }
 
       // Attempt mic initialization (non-fatal if user has no mic — quick chips & text still work)
-      try {
-        await txMicRef.current?.start();
-        setTxAnalyser(txMicRef.current?.getAnalyser() ?? null);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Microphone unavailable';
-        appendLog(
-          'SYS',
-          'KNEEBOARD',
-          `Mic standby (${msg}). Quick context chips and text TX remain active.`,
-          'status'
-        );
+      if (!txMicRef.current?.isRunning()) {
+        try {
+          await txMicRef.current?.start();
+          setTxAnalyser(txMicRef.current?.getAnalyser() ?? null);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Microphone unavailable';
+          appendLog(
+            'SYS',
+            'KNEEBOARD',
+            `Mic standby (${msg}). Quick context chips and text TX remain active.`,
+            'status',
+            'system'
+          );
+        }
       }
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -272,7 +382,11 @@ export default function App() {
             type: 'init',
             presetId: activePreset.id,
             leadCallsign: safeCallsign,
-            proactiveVideo: proactiveThreatCallouts,
+            voiceName: chosenVoice,
+            mediaResolution: chosenRes,
+            hotMic: chosenHotMic,
+            proactiveVideo: chosenProactive,
+            resumptionHandle: opts?.resumeHandle ?? undefined,
           })
         );
       };
@@ -287,12 +401,39 @@ export default function App() {
 
         if (msg.type === 'ready') {
           setWsState('READY');
+          if (msg.model) setActiveModel(msg.model);
+          setResumeStatus(resumptionHandleRef.current ? 'ARMED' : 'IDLE');
           appendLog(
             'SYS',
             'KNEEBOARD',
-            `Live link established with ${activePreset.callsign} on ${activePreset.frequency} (Voice: ${activePreset.voiceName}).`,
-            'status'
+            msg.resumed
+              ? `Session resumed seamlessly with ${activePreset.callsign} on ${activePreset.frequency}.`
+              : `Live link established (${msg.model ?? 'gemini-4-live'}) with ${activePreset.callsign} on ${activePreset.frequency} · Voice ${chosenVoice} · ${
+                  chosenHotMic ? 'Auto VAD' : 'Manual PTT'
+                }.`,
+            'status',
+            'system'
           );
+        } else if (msg.type === 'resumptionUpdate') {
+          if (msg.handle) {
+            resumptionHandleRef.current = msg.handle;
+            setResumeStatus('ARMED');
+          }
+        } else if (msg.type === 'goAway') {
+          if (!intentionalDisconnectRef.current && resumptionHandleRef.current) {
+            setResumeStatus('RESUMING');
+            appendLog(
+              'SYS',
+              'KNEEBOARD',
+              `Cycling Live socket automatically (${msg.timeLeft ?? 'limit reached'}) via session resumption...`,
+              'status',
+              'system'
+            );
+            const handle = resumptionHandleRef.current;
+            autoResumeTimerRef.current = window.setTimeout(() => {
+              void connectRadio({ resumeHandle: handle });
+            }, 350);
+          }
         } else if (msg.type === 'audio' && msg.data) {
           rxPlayerRef.current?.enqueuePcm24k(msg.data);
         } else if (msg.type === 'inputTranscript' && msg.text) {
@@ -305,32 +446,49 @@ export default function App() {
           activeRxEntryIdRef.current = null;
           activeTxEntryIdRef.current = null;
         } else if (msg.type === 'interrupted') {
-          rxPlayerRef.current?.interrupt();
+          // Flush local PCM playback queue immediately with crisp end-squelch click
+          rxPlayerRef.current?.interrupt(true);
           activeRxEntryIdRef.current = null;
         } else if (msg.type === 'error') {
-          appendLog('SYS', 'RADIO ERR', msg.message ?? 'Live API error.', 'error');
+          appendLog('SYS', 'RADIO ERR', msg.message ?? 'Live API error.', 'error', 'system');
           if (wsStateRef.current === 'CONNECTING') {
             setWsState('OFFLINE');
           }
         } else if (msg.type === 'closed') {
-          setWsState('OFFLINE');
-          appendLog('SYS', 'KNEEBOARD', 'Gemini Live session closed.', 'status');
+          if (!intentionalDisconnectRef.current && resumptionHandleRef.current) {
+            setResumeStatus('RESUMING');
+            const handle = resumptionHandleRef.current;
+            autoResumeTimerRef.current = window.setTimeout(() => {
+              void connectRadio({ resumeHandle: handle });
+            }, 600);
+          } else {
+            setWsState('OFFLINE');
+            appendLog('SYS', 'KNEEBOARD', 'Gemini Live session closed.', 'status', 'system');
+          }
         }
       };
 
       ws.onerror = () => {
-        appendLog('SYS', 'RADIO ERR', 'WebSocket link fault on /ws/live.', 'error');
+        appendLog('SYS', 'RADIO ERR', 'WebSocket link fault on /ws/live.', 'error', 'system');
         setWsState('OFFLINE');
       };
 
       ws.onclose = () => {
         if (wsRef.current === ws) {
           wsRef.current = null;
-          setWsState('OFFLINE');
+          if (!intentionalDisconnectRef.current && resumptionHandleRef.current) {
+            setResumeStatus('RESUMING');
+            const handle = resumptionHandleRef.current;
+            autoResumeTimerRef.current = window.setTimeout(() => {
+              void connectRadio({ resumeHandle: handle });
+            }, 800);
+          } else {
+            setWsState('OFFLINE');
+          }
         }
       };
     },
-    [appendLog, appendOrMergeTranscript, disconnectRadio, proactiveThreatCallouts]
+    [appendLog, appendOrMergeTranscript, disconnectRadio]
   );
 
   const handleToggleConnect = useCallback(() => {
@@ -345,18 +503,68 @@ export default function App() {
     (newPresetId: PresetId) => {
       const next = getPresetById(newPresetId);
       setPresetId(newPresetId);
+      setVoiceName(next.voiceName);
       appendLog(
         'SYS',
         'KNEEBOARD',
-        `Tuned ${next.frequency} · Role switched to ${next.callsign} (${next.name}).`,
-        'status'
+        `Tuned ${next.frequency} · Role switched to ${next.callsign} (${next.name}, Voice: ${next.voiceName}).`,
+        'status',
+        'system'
       );
       if (wsStateRef.current === 'READY') {
-        void connectRadio(newPresetId, leadCallsignRef.current);
+        void connectRadio({ presetId: newPresetId, voiceName: next.voiceName });
       }
     },
     [appendLog, connectRadio]
   );
+
+  const handleVoiceChange = useCallback(
+    (newVoice: VoiceId) => {
+      setVoiceName(newVoice);
+      if (wsStateRef.current === 'READY') {
+        void connectRadio({ voiceName: newVoice });
+      }
+    },
+    [connectRadio]
+  );
+
+  const handleMediaResolutionChange = useCallback(
+    (newRes: MediaResolutionOption) => {
+      setMediaResolution(newRes);
+      appendLog(
+        'SYS',
+        'SENSOR',
+        `Media resolution set to ${newRes.toUpperCase()}${
+          wsStateRef.current === 'READY' ? ' — re-syncing session.' : '.'
+        }`,
+        'status',
+        'system'
+      );
+      if (wsStateRef.current === 'READY') {
+        void connectRadio({ mediaResolution: newRes });
+      }
+    },
+    [appendLog, connectRadio]
+  );
+
+  const handleToggleHotMic = useCallback(() => {
+    setHotMic((prev) => {
+      const next = !prev;
+      appendLog(
+        'SYS',
+        'KNEEBOARD',
+        next
+          ? 'Hot Mic armed (Auto VAD: 650 ms silence, 200 ms prefix padding). Headphones required.'
+          : 'Manual PTT active (instant activityStart / activityEnd signaling).',
+        'status',
+        'system'
+      );
+      if (wsStateRef.current === 'READY') {
+        void connectRadio({ hotMic: next });
+      }
+      return next;
+    });
+  }, [appendLog, connectRadio]);
 
   const handleCallsignCommit = useCallback(() => {
     const clean = sanitizeCallsign(leadCallsign);
@@ -369,22 +577,31 @@ export default function App() {
           leadCallsign: clean,
         })
       );
-      appendLog('SYS', 'KNEEBOARD', `Flight lead callsign updated to ${clean}.`, 'status');
+      appendLog('SYS', 'KNEEBOARD', `Flight lead callsign updated to ${clean}.`, 'status', 'system');
     }
   }, [appendLog, leadCallsign]);
 
   const handlePttStart = useCallback(() => {
     if (isPttHeld) return;
     setIsPttHeld(true);
-    rxPlayerRef.current?.interrupt();
+    rxPlayerRef.current?.interrupt(true);
     txMicRef.current?.setPttActive(true);
     activeTxEntryIdRef.current = null;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && wsStateRef.current === 'READY' && !hotMicRef.current) {
+      ws.send(JSON.stringify({ type: 'activityStart' }));
+    }
   }, [isPttHeld]);
 
   const handlePttEnd = useCallback(() => {
+    if (!isPttHeld) return;
     setIsPttHeld(false);
     txMicRef.current?.setPttActive(false);
-  }, []);
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && wsStateRef.current === 'READY') {
+      ws.send(JSON.stringify({ type: 'activityEnd' }));
+    }
+  }, [isPttHeld]);
 
   // Global Spacebar Hold-to-Talk listener (strictly ignores inputs, textareas, selects, buttons)
   useEffect(() => {
@@ -435,13 +652,14 @@ export default function App() {
           'SYS',
           'KNEEBOARD',
           `Connect Radio before transmitting "${chip.label}".`,
-          'status'
+          'status',
+          'system'
         );
         return;
       }
-      rxPlayerRef.current?.interrupt();
+      rxPlayerRef.current?.interrupt(true);
       activeRxEntryIdRef.current = null;
-      appendLog('TX', callsign, `[${chip.label}] ${chip.prompt}`, 'chip');
+      appendLog('TX', callsign, `[${chip.label}] ${chip.prompt}`, 'chip', 'quick_chip');
       wsRef.current.send(
         JSON.stringify({
           type: 'text',
@@ -456,12 +674,18 @@ export default function App() {
     (text: string) => {
       const callsign = sanitizeCallsign(leadCallsignRef.current);
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || wsStateRef.current !== 'READY') {
-        appendLog('SYS', 'KNEEBOARD', 'Connect Radio to transmit messages to your wingman.', 'status');
+        appendLog(
+          'SYS',
+          'KNEEBOARD',
+          'Connect Radio to transmit messages to your wingman.',
+          'status',
+          'system'
+        );
         return;
       }
-      rxPlayerRef.current?.interrupt();
+      rxPlayerRef.current?.interrupt(true);
       activeRxEntryIdRef.current = null;
-      appendLog('TX', callsign, text, 'voice');
+      appendLog('TX', callsign, text, 'voice', 'text');
       wsRef.current.send(JSON.stringify({ type: 'text', text: `${callsign}: ${text}` }));
     },
     [appendLog]
@@ -481,12 +705,13 @@ export default function App() {
         `Local UHF Radio Check — Grit ${Math.round(dspSettings.grit * 100)}% · Static ${Math.round(
           dspSettings.staticLevel * 100
         )}% · Squelch ${dspSettings.squelchClicks ? 'ON' : 'OFF'}.`,
-        'test'
+        'test',
+        'dsp_test'
       );
       await rxPlayerRef.current?.playRadioCheckTest();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Web Audio context error';
-      appendLog('SYS', 'DSP ERR', msg, 'error');
+      appendLog('SYS', 'DSP ERR', msg, 'error', 'system');
     } finally {
       setIsTestingSquelch(false);
     }
@@ -494,58 +719,41 @@ export default function App() {
 
   const handleExportLog = useCallback(() => {
     const now = new Date();
-    const payload = buildMissionLogExport(
-      logEntries,
-      {
-        presetId: preset.id,
-        presetName: preset.name,
-        wingmanCallsign: preset.callsign,
-        leadCallsign: sanitizeCallsign(leadCallsign),
-        frequency: preset.frequency,
-        theme,
-      },
-      {
-        fps,
-        jpegQuality: 0.75,
-        maxFrameWidth: 1024,
-        cropRegion: crop,
-        radioGrit: dspSettings.grit,
-        staticFloor: dspSettings.staticLevel,
-        rxVolume: dspSettings.volume,
-        squelchClicks: dspSettings.squelchClicks,
-        hotMic,
-        proactiveThreatCallouts,
-      },
-      now
-    );
+    const payload = buildMissionLogExport(logEntries, {
+      sessionId,
+      model: activeModel,
+      startedAt: sessionStartedAt,
+      leadCallsign: sanitizeCallsign(leadCallsign),
+      activePreset: preset.exportKey,
+      frequencyMHz: preset.frequencyMHz,
+      frameRateFps: fps,
+      mediaResolution,
+      cropRegion: crop,
+    });
 
+    const filename = formatExportFilename(now);
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = formatExportFilename(now);
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    appendLog('SYS', 'KNEEBOARD', `Exported mission log (${formatExportFilename(now)}).`, 'status');
+    appendLog('SYS', 'KNEEBOARD', `Exported mission log (${filename}).`, 'status', 'system');
   }, [
+    activeModel,
     appendLog,
     crop,
-    dspSettings.grit,
-    dspSettings.squelchClicks,
-    dspSettings.staticLevel,
-    dspSettings.volume,
     fps,
-    hotMic,
     leadCallsign,
     logEntries,
-    preset.callsign,
-    preset.frequency,
-    preset.id,
-    preset.name,
-    proactiveThreatCallouts,
-    theme,
+    mediaResolution,
+    preset.exportKey,
+    preset.frequencyMHz,
+    sessionId,
+    sessionStartedAt,
   ]);
 
   const handleClearLog = useCallback(() => {
@@ -553,6 +761,45 @@ export default function App() {
     activeRxEntryIdRef.current = null;
     activeTxEntryIdRef.current = null;
   }, []);
+
+  const handleToggleObjective = useCallback((id: string, nextCompleted: boolean) => {
+    setCustomObjectives((prev) =>
+      prev.some((o) => o.id === id)
+        ? prev.map((o) => (o.id === id ? { ...o, completed: nextCompleted } : o))
+        : prev
+    );
+    setManualObjectiveOverrides((prev) => ({ ...prev, [id]: nextCompleted }));
+  }, []);
+
+  const handleAddCustomObjective = useCallback((label: string) => {
+    setCustomObjectives((prev) => [...prev, { id: `custom-${makeId()}`, label, completed: false }]);
+  }, []);
+
+  const handleRemoveCustomObjective = useCallback((id: string) => {
+    setCustomObjectives((prev) => prev.filter((o) => o.id !== id));
+    setManualObjectiveOverrides((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
+  const missionSummary = useMemo(
+    () =>
+      buildMissionSummarySnapshot(
+        presetId,
+        logEntries,
+        elapsedSeconds * 1000,
+        manualObjectiveOverrides,
+        customObjectives
+      ),
+    [customObjectives, elapsedSeconds, logEntries, manualObjectiveOverrides, presetId]
+  );
+
+  const sessionStartedLabel = useMemo(
+    () => formatClockTimestamp(new Date(sessionStartedAt)),
+    [sessionStartedAt]
+  );
 
   const linkStatus: LinkStatus =
     wsState === 'OFFLINE'
@@ -583,6 +830,8 @@ export default function App() {
         status={linkStatus}
         isConnected={wsState === 'READY'}
         isConnecting={wsState === 'CONNECTING'}
+        elapsedTime={formatElapsedTime(elapsedSeconds)}
+        resumeStatus={resumeStatus}
         preset={preset}
         leadCallsign={leadCallsign}
         theme={theme}
@@ -602,13 +851,15 @@ export default function App() {
           <SensorFeedPanel
             fps={fps}
             onFpsChange={setFps}
+            mediaResolution={mediaResolution}
+            onMediaResolutionChange={handleMediaResolutionChange}
             crop={crop}
             onCropChange={setCrop}
             isLiveConnected={wsState === 'READY'}
             theme={theme}
             preset={preset}
             onFrameCaptured={handleFrameCaptured}
-            onSystemMessage={(msg, kind) => appendLog('SYS', 'SENSOR', msg, kind ?? 'status')}
+            onSystemMessage={(msg, kind) => appendLog('SYS', 'SENSOR', msg, kind ?? 'status', 'system')}
           />
         </div>
 
@@ -616,6 +867,7 @@ export default function App() {
           <RadioDeckPanel
             leadCallsign={sanitizeCallsign(leadCallsign)}
             wingmanCallsign={preset.callsign}
+            voiceName={voiceName}
             isConnected={wsState === 'READY'}
             isTxActive={isPttHeld}
             isRxActive={isRxPlaying}
@@ -628,9 +880,10 @@ export default function App() {
             rxAnalyser={rxAnalyser}
             theme={theme}
             isTestingSquelch={isTestingSquelch}
+            onVoiceChange={handleVoiceChange}
             onPttStart={handlePttStart}
             onPttEnd={handlePttEnd}
-            onToggleHotMic={() => setHotMic((v) => !v)}
+            onToggleHotMic={handleToggleHotMic}
             onNoiseGateChange={setNoiseGateThreshold}
             onToggleProactive={() => {
               setProactiveThreatCallouts((v) => {
@@ -638,11 +891,15 @@ export default function App() {
                 appendLog(
                   'SYS',
                   'KNEEBOARD',
-                  `Proactive threat callouts ${next ? 'enabled' : 'disabled'}${
-                    wsStateRef.current === 'READY' ? ' (reconnect to apply).' : '.'
+                  `Proactive video/audio threats ${next ? 'enabled' : 'disabled'}${
+                    wsStateRef.current === 'READY' ? ' — re-syncing session.' : '.'
                   }`,
-                  'status'
+                  'status',
+                  'system'
                 );
+                if (wsStateRef.current === 'READY') {
+                  void connectRadio({ proactiveVideo: next });
+                }
                 return next;
               });
             }}
@@ -655,16 +912,27 @@ export default function App() {
           <CommsLogPanel
             entries={logEntries}
             presetId={presetId}
+            presetName={preset.name}
             isConnected={wsState === 'READY'}
+            sessionStartedLabel={sessionStartedLabel}
+            summary={missionSummary}
             onTriggerChip={handleTriggerChip}
             onSendManualText={handleSendManualText}
+            onToggleObjective={handleToggleObjective}
+            onAddCustomObjective={handleAddCustomObjective}
+            onRemoveCustomObjective={handleRemoveCustomObjective}
             onExportLog={handleExportLog}
             onClearLog={handleClearLog}
           />
         </div>
       </main>
 
-      <BrevityModal open={brevityOpen} preset={preset} onClose={() => setBrevityOpen(false)} />
+      <BrevityModal
+        open={brevityOpen}
+        preset={preset}
+        voiceName={voiceName}
+        onClose={() => setBrevityOpen(false)}
+      />
 
       {/* Subtle Toggleable CRT Scanline Overlay */}
       {scanlines && (

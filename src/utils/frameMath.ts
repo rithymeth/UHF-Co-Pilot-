@@ -1,3 +1,5 @@
+export type MediaResolutionOption = 'low' | 'medium' | 'high';
+
 export interface NormalizedCropRect {
   x: number; // 0..1
   y: number; // 0..1
@@ -15,7 +17,8 @@ export interface FrameCropOutput {
   isCropped: boolean;
 }
 
-export const MAX_FRAME_WIDTH = 1024;
+export const NATIVE_FULL_FRAME_BOUND = 768; // 768x768 optimal Live API native video resolution
+export const MAX_CROPPED_FRAME_WIDTH = 1024; // up to 1024px wide when region-cropped
 export const MIN_CROP_FRACTION = 0.04;
 
 export function normalizeCropBox(
@@ -42,11 +45,15 @@ export function normalizeCropBox(
   return { x, y, width, height };
 }
 
+/**
+ * Computes source crop rectangle and target JPEG output dimensions:
+ * - Uncropped full frames fit within 768x768 (recommended Gemini Live API native video resolution).
+ * - Region-cropped frames allow up to 1024px width for crisp HUD/RWR/radar text legibility.
+ */
 export function computeOutputFrameDimensions(
   naturalWidth: number,
   naturalHeight: number,
-  crop: NormalizedCropRect | null,
-  maxWidth = MAX_FRAME_WIDTH
+  crop: NormalizedCropRect | null
 ): FrameCropOutput {
   const safeW = Math.max(1, Math.round(naturalWidth));
   const safeH = Math.max(1, Math.round(naturalHeight));
@@ -69,7 +76,33 @@ export function computeOutputFrameDimensions(
       ? Math.max(1, Math.min(safeH - sourceY, Math.round(crop.height * safeH)))
       : safeH;
 
-  if (sourceWidth <= maxWidth) {
+  if (isCropped) {
+    if (sourceWidth <= MAX_CROPPED_FRAME_WIDTH) {
+      return {
+        sourceX,
+        sourceY,
+        sourceWidth,
+        sourceHeight,
+        outputWidth: sourceWidth,
+        outputHeight: sourceHeight,
+        isCropped: true,
+      };
+    }
+    const scale = MAX_CROPPED_FRAME_WIDTH / sourceWidth;
+    return {
+      sourceX,
+      sourceY,
+      sourceWidth,
+      sourceHeight,
+      outputWidth: MAX_CROPPED_FRAME_WIDTH,
+      outputHeight: Math.max(1, Math.round(sourceHeight * scale)),
+      isCropped: true,
+    };
+  }
+
+  // Uncropped full frame: fit cleanly inside 768x768 while preserving aspect ratio
+  const maxDim = Math.max(sourceWidth, sourceHeight);
+  if (maxDim <= NATIVE_FULL_FRAME_BOUND) {
     return {
       sourceX,
       sourceY,
@@ -77,18 +110,18 @@ export function computeOutputFrameDimensions(
       sourceHeight,
       outputWidth: sourceWidth,
       outputHeight: sourceHeight,
-      isCropped,
+      isCropped: false,
     };
   }
 
-  const scale = maxWidth / sourceWidth;
+  const scale = NATIVE_FULL_FRAME_BOUND / maxDim;
   return {
     sourceX,
     sourceY,
     sourceWidth,
     sourceHeight,
-    outputWidth: maxWidth,
+    outputWidth: Math.max(1, Math.round(sourceWidth * scale)),
     outputHeight: Math.max(1, Math.round(sourceHeight * scale)),
-    isCropped,
+    isCropped: false,
   };
 }

@@ -309,7 +309,8 @@ export class UhfRxPlayer {
     source.start(startAt);
   }
 
-  public interrupt(): void {
+  public interrupt(playEndClick = false): void {
+    const wasOpen = this.isRxOpen;
     if (this.squelchCloseTimer !== null) {
       window.clearTimeout(this.squelchCloseTimer);
       this.squelchCloseTimer = null;
@@ -327,7 +328,7 @@ export class UhfRxPlayer {
     if (this.audioCtx) {
       this.nextStartTime = this.audioCtx.currentTime;
     }
-    this.closeRxChannel(false);
+    this.closeRxChannel(playEndClick && wasOpen);
   }
 
   /**

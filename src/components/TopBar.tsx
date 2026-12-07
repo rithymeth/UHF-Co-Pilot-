@@ -4,10 +4,14 @@ import { ROLE_PRESETS, type PresetId, type RolePreset } from '../data/presets';
 
 export type LinkStatus = 'OFFLINE' | 'CONNECTING' | 'STANDBY' | 'TX' | 'RX';
 
+export type ResumeStatus = 'IDLE' | 'ARMED' | 'RESUMING';
+
 interface TopBarProps {
   status: LinkStatus;
   isConnected: boolean;
   isConnecting: boolean;
+  elapsedTime: string;
+  resumeStatus: ResumeStatus;
   preset: RolePreset;
   leadCallsign: string;
   theme: 'green' | 'amber';
@@ -25,6 +29,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   status,
   isConnected,
   isConnecting,
+  elapsedTime,
+  resumeStatus,
   preset,
   leadCallsign,
   theme,
@@ -48,20 +54,27 @@ export const TopBar: React.FC<TopBarProps> = ({
             ? 'var(--warn)'
             : 'var(--text-muted)';
 
+  const resumeLabel =
+    resumeStatus === 'RESUMING'
+      ? 'RESUMING'
+      : resumeStatus === 'ARMED'
+        ? 'AUTO-RES'
+        : 'COMP';
+
   return (
     <header
-      className="w-full border-b px-3.5 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-3.5 gap-y-2 shrink-0"
+      className="w-full border-b px-3.5 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-3 gap-y-2 shrink-0"
       style={{
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-panel)',
       }}
     >
-      {/* Zone 1: Brand Title + Live Connection LED + Connect CTA */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 shrink-0 max-w-full">
+      {/* Zone 1: Brand Title + Live Connection LED + Connect CTA + Session Timer */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 shrink-0 max-w-full">
         <div className="flex items-center gap-2 shrink-0">
           <Radio className="w-4 h-4 shrink-0" style={{ color: 'var(--phosphor)' }} aria-hidden="true" />
           <h1
-            className="font-display text-base sm:text-lg font-bold tracking-[0.13em] whitespace-nowrap"
+            className="font-display text-base sm:text-lg font-bold tracking-[0.12em] whitespace-nowrap"
             style={{ color: 'var(--phosphor)' }}
           >
             UHF CO-PILOT
@@ -106,16 +119,43 @@ export const TopBar: React.FC<TopBarProps> = ({
           <Power className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{isConnecting ? 'Linking...' : isConnected ? 'Disconnect' : 'Connect Radio'}</span>
         </button>
+
+        {/* Session Timer / Auto-Resume Indicator (Clean Unboxed Telemetry) */}
+        <div
+          className="flex items-center gap-1.5 text-[11px] font-mono-tabular whitespace-nowrap pl-1"
+          data-testid="session-timer"
+          title="Elapsed sortie timer and automatic context compression / session resumption status"
+        >
+          <span style={{ color: isConnected ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+            {elapsedTime}
+          </span>
+          <span aria-hidden="true" style={{ color: 'var(--border-strong)' }}>
+            /
+          </span>
+          <span
+            className="font-semibold tracking-wider"
+            style={{
+              color:
+                resumeStatus === 'RESUMING'
+                  ? 'var(--warn)'
+                  : resumeStatus === 'ARMED'
+                    ? 'var(--phosphor)'
+                    : 'var(--text-muted)',
+            }}
+          >
+            {resumeLabel}
+          </span>
+        </div>
       </div>
 
       {/* Zone 2: Frequency Readout, Editable Callsign, Role Preset */}
-      <div className="flex flex-wrap xl:flex-nowrap items-center gap-x-3.5 gap-y-2 min-w-0 max-w-full">
+      <div className="flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2 min-w-0 max-w-full">
         <div className="flex items-baseline gap-1.5 whitespace-nowrap shrink-0">
           <span className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             FREQ
           </span>
           <span
-            className="font-mono-tabular text-sm font-bold tracking-wider"
+            className="font-mono-tabular text-xs sm:text-sm font-bold tracking-wider"
             style={{ color: 'var(--phosphor)' }}
             data-testid="active-frequency"
           >
@@ -129,7 +169,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="text-[11px] uppercase tracking-wider whitespace-nowrap shrink-0"
             style={{ color: 'var(--text-muted)' }}
           >
-            CALLSIGN
+            LEAD
           </label>
           <input
             id="lead-callsign-input"
@@ -146,7 +186,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             maxLength={20}
             spellCheck={false}
             aria-label="Flight Lead Callsign"
-            className="w-32 px-2 py-1 text-xs font-mono-tabular font-semibold tracking-wider uppercase border focus-visible:outline-2 focus-visible:outline-offset-1"
+            className="w-28 px-2 py-1 text-xs font-mono-tabular font-semibold tracking-wider uppercase border focus-visible:outline-2 focus-visible:outline-offset-1"
             style={{
               backgroundColor: 'var(--bg-inset)',
               borderColor: 'var(--border-strong)',
@@ -184,7 +224,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Zone 3: Brevity Lexicon + CRT Scanlines + Green/Amber Theme Switch */}
+      {/* Zone 3: Brevity/Tuning Reference + CRT Scanlines + Green/Amber Theme Switch */}
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"

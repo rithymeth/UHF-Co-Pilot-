@@ -1,14 +1,26 @@
 export type PresetId = 'rio' | 'awacs' | 'lso' | 'orbital';
 
+export type PresetExportKey = 'cold_war_rio' | 'awacs_gci' | 'carrier_lso' | 'orbital_atc';
+
+export type VoiceId = 'Kore' | 'Orus' | 'Erinome' | 'Schedar' | 'Charon' | 'Fenrir';
+
+export interface VoiceOption {
+  id: VoiceId;
+  label: string;
+  tone: string;
+}
+
 export interface RolePreset {
   id: PresetId;
+  exportKey: PresetExportKey;
   name: string;
   shortLabel: string;
   callsign: string;
   era: string;
   frequency: string;
+  frequencyMHz: string;
   channelLabel: string;
-  voiceName: string;
+  voiceName: VoiceId;
   description: string;
   highlightChips: string[];
   systemInstructionTemplate: string;
@@ -20,6 +32,11 @@ export interface BrevityCode {
   usage: string;
 }
 
+export interface TuningChecklistItem {
+  title: string;
+  detail: string;
+}
+
 export interface QuickChip {
   id: string;
   label: string;
@@ -29,16 +46,27 @@ export interface QuickChip {
 
 export const DEFAULT_LEAD_CALLSIGN = 'SHOWTIME 1-1';
 
+export const VOICE_OPTIONS: VoiceOption[] = [
+  { id: 'Kore', label: 'Kore', tone: 'Firm' },
+  { id: 'Orus', label: 'Orus', tone: 'Firm' },
+  { id: 'Erinome', label: 'Erinome', tone: 'Clear' },
+  { id: 'Schedar', label: 'Schedar', tone: 'Even' },
+  { id: 'Charon', label: 'Charon', tone: 'Crisp' },
+  { id: 'Fenrir', label: 'Fenrir', tone: 'Deep' },
+];
+
 export const ROLE_PRESETS: RolePreset[] = [
   {
     id: 'rio',
+    exportKey: 'cold_war_rio',
     name: 'Cold War Naval RIO / Wingman',
     shortLabel: 'SHOWTIME 1-2 · RIO',
     callsign: 'SHOWTIME 1-2',
     era: '1980s F-14 Era',
     frequency: '305.400 MHz',
+    frequencyMHz: '305.400',
     channelLabel: 'UHF STRIKE / GUARD',
-    voiceName: 'Fenrir',
+    voiceName: 'Orus',
     description: 'Tactical wingman and AWG-9 Radar Intercept Officer on UHF Strike/Guard.',
     highlightChips: ['THREAT CHECK', 'CHECK PICTURE'],
     systemInstructionTemplate: `You are "SHOWTIME 1-2", an experienced tactical wingman and Radar Intercept Officer (RIO) operating on UHF Strike/Guard frequency (243.0 / 305.4 MHz). The user is flight lead ("{{LEAD_CALLSIGN}}").
@@ -74,11 +102,13 @@ Speak unprompted ONLY if you detect a sudden threat (new spike, missile launch, 
   },
   {
     id: 'awacs',
+    exportKey: 'awacs_gci',
     name: 'AWACS / GCI Controller',
     shortLabel: 'MAGIC · AWACS',
     callsign: 'MAGIC',
     era: 'Airborne Early Warning',
     frequency: '277.800 MHz',
+    frequencyMHz: '277.800',
     channelLabel: 'UHF TACTICAL CONTROL',
     voiceName: 'Charon',
     description: 'E-2C/E-3 AWACS tactical weapons controller issuing BRAA, Picture, and Bogey Dope.',
@@ -105,11 +135,13 @@ Call out only high-priority changes: pop-up groups inside 20 miles, imminent mer
   },
   {
     id: 'lso',
+    exportKey: 'carrier_lso',
     name: 'Carrier Tower / LSO',
     shortLabel: 'PADDLES · LSO',
     callsign: 'PADDLES',
     era: 'Naval Aviation Recovery',
     frequency: '327.200 MHz',
+    frequencyMHz: '327.200',
     channelLabel: 'FINAL / TOWER UHF',
     voiceName: 'Kore',
     description: 'US Navy Landing Signal Officer calling glideslope, lineup, AoA, and wave-offs.',
@@ -135,13 +167,15 @@ During final approach (inside the groove), call short continuous corrections onl
   },
   {
     id: 'orbital',
+    exportKey: 'orbital_atc',
     name: 'Orbital ATC / Deep-Space Wingman',
     shortLabel: 'VANGUARD 1-2 · ORBITAL',
     callsign: 'VANGUARD 1-2',
     era: 'Sci-Fi Operations',
     frequency: '412.850 MHz',
+    frequencyMHz: '412.850',
     channelLabel: 'SUBSPACE CH-04',
-    voiceName: 'Charon',
+    voiceName: 'Erinome',
     description: 'Deep-space escort wingman and orbital flight controller for combat and docking.',
     highlightChips: ['THREAT CHECK', 'SAY STATE / FUEL'],
     systemInstructionTemplate: `You are "VANGUARD 1-2", a deep-space escort wingman and orbital flight controller operating on encrypted subspace comm channel 04. The user is flight commander ("{{LEAD_CALLSIGN}}").
@@ -219,6 +253,49 @@ export const BREVITY_LEXICON: BrevityCode[] = [
   { code: 'Winchester', meaning: 'Out of usable air-to-air ordnance', usage: '"1-2 is Winchester, egressing east."' },
 ];
 
+export const TUNING_CHECKLIST: TuningChecklistItem[] = [
+  {
+    title: 'Headphones + PTT Required',
+    detail:
+      'Never run open speakers with Hot Mic enabled. Engine noise and wingman squelch tails loop back into the mic and cause mid-sentence cutoffs.',
+  },
+  {
+    title: 'Signal End-of-Turn on PTT Release',
+    detail:
+      'Manual activityStart / activityEnd fires on Spacebar press/release to bypass the default ~800 ms server silence detection delay.',
+  },
+  {
+    title: 'Flush Playback Queue on Barge-In',
+    detail:
+      'When Flight Lead interrupts mid-callout, queued 24 kHz PCM buffers flush immediately with a short end-squelch click.',
+  },
+  {
+    title: 'Use Region Crop on 1440p / 4K Displays',
+    detail:
+      'Downscaling an ultrawide/4K screen to 768x768 blurs HUD tapes and RWR symbols. Drag Region Crop over HUD + RWR and select Medium or High resolution.',
+  },
+  {
+    title: 'Respect the 1.0 FPS Video Cap',
+    detail:
+      'Gemini Live caps video frames at 1.0 FPS. Fly at 1.0 FPS in dogfights or carrier grooves, and step down to 0.25–0.5 FPS during cruise.',
+  },
+  {
+    title: 'Compression & Auto-Resume for Long Sorties',
+    detail:
+      'Sliding-window context compression and 2-hour resumption handles keep audio+video sorties live past the 2-minute uncompressed limit and ~10-minute socket cycle.',
+  },
+  {
+    title: 'Preserve Zero-Hallucination Discipline',
+    detail:
+      'All four presets enforce "Negative contact on scope" / "Say state" whenever dark or blurry gauges prevent exact readouts.',
+  },
+  {
+    title: 'Second-Monitor Workflow',
+    detail:
+      'Keep UHF Co-Pilot open on a secondary monitor and run your flight simulator in Borderless Windowed mode (or bind HOTAS PTT via JoyToKey).',
+  },
+];
+
 export function getPresetById(id: string): RolePreset {
   return ROLE_PRESETS.find((p) => p.id === id) ?? ROLE_PRESETS[0];
 }
@@ -226,6 +303,11 @@ export function getPresetById(id: string): RolePreset {
 export function sanitizeCallsign(raw: string): string {
   const trimmed = raw.trim().toUpperCase().replace(/[^A-Z0-9\- ]/g, '').slice(0, 20);
   return trimmed.length > 0 ? trimmed : DEFAULT_LEAD_CALLSIGN;
+}
+
+export function sanitizeVoiceName(raw: string | undefined, fallback: VoiceId): VoiceId {
+  const found = VOICE_OPTIONS.find((v) => v.id === raw);
+  return found ? found.id : fallback;
 }
 
 export function buildSystemInstruction(presetId: PresetId, leadCallsign: string): string {

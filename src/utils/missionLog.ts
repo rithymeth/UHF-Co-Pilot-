@@ -1,56 +1,81 @@
-import type { PresetId } from '../data/presets';
-import type { NormalizedCropRect } from './frameMath';
+import type { PresetExportKey } from '../data/presets';
+import type { MediaResolutionOption, NormalizedCropRect } from './frameMath';
 
 export type CommsDirection = 'TX' | 'RX' | 'SYS';
 
+export type TranscriptSource = 'voice' | 'live_api' | 'quick_chip' | 'text' | 'system' | 'dsp_test';
+
 export interface CommsLogEntry {
   id: string;
-  timestamp: string; // HH:MM:SS
-  isoTime: string;
+  timestamp: string; // HH:MM:SS display clock
+  isoTime: string; // ISO-8601 UTC timestamp
   direction: CommsDirection;
   callsign: string;
   text: string;
-  channel?: string;
+  source?: TranscriptSource;
   kind?: 'voice' | 'chip' | 'status' | 'test' | 'error';
 }
 
 export interface MissionLogExport {
-  schemaVersion: '1.0';
-  app: 'UHF CO-PILOT';
-  exportedAt: string;
-  session: {
-    presetId: PresetId;
-    presetName: string;
-    wingmanCallsign: string;
-    leadCallsign: string;
-    frequency: string;
-    theme: 'green' | 'amber';
-  };
-  config: {
-    fps: number;
-    jpegQuality: number;
-    maxFrameWidth: number;
-    cropRegion: NormalizedCropRect | null;
-    radioGrit: number;
-    staticFloor: number;
-    rxVolume: number;
-    squelchClicks: boolean;
-    hotMic: boolean;
-    proactiveThreatCallouts: boolean;
+  sessionId: string;
+  model: string;
+  startedAt: string;
+  leadCallsign: string;
+  activePreset: PresetExportKey;
+  frequencyMHz: string;
+  frameRateFps: number;
+  mediaResolution: MediaResolutionOption;
+  regionCrop: {
+    enabled: boolean;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
   };
   transcript: Array<{
     timestamp: string;
-    isoTime: string;
     direction: CommsDirection;
-    callsign: string;
+    sender: string;
+    source: TranscriptSource;
     text: string;
-    kind: string;
   }>;
+}
+
+export interface MissionLogSessionMeta {
+  sessionId: string;
+  model: string;
+  startedAt: string;
+  leadCallsign: string;
+  activePreset: PresetExportKey;
+  frequencyMHz: string;
+  frameRateFps: number;
+  mediaResolution: MediaResolutionOption;
+  cropRegion: NormalizedCropRect | null;
+}
+
+export function generateSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
 export function formatClockTimestamp(date: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function formatElapsedTime(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
 }
 
 export function formatExportFilename(date: Date = new Date()): string {
@@ -63,25 +88,52 @@ export function formatExportFilename(date: Date = new Date()): string {
   return `uhf-copilot-log-${y}${m}${d}-${hh}${mm}.json`;
 }
 
+function inferSource(entry: CommsLogEntry): TranscriptSource {
+  if (entry.source) return entry.source;
+  if (entry.direction === 'RX') return 'live_api';
+  if (entry.kind === 'chip') return 'quick_chip';
+  if (entry.kind === 'test') return 'dsp_test';
+  if (entry.direction === 'SYS') return 'system';
+  return 'voice';
+}
+
 export function buildMissionLogExport(
   entries: CommsLogEntry[],
-  session: MissionLogExport['session'],
-  config: MissionLogExport['config'],
-  now: Date = new Date()
+  meta: MissionLogSessionMeta
 ): MissionLogExport {
+  const crop = meta.cropRegion;
+  const round2 = (n: number) => Math.round(n * 1000) / 1000;
+
   return {
-    schemaVersion: '1.0',
-    app: 'UHF CO-PILOT',
-    exportedAt: now.toISOString(),
-    session,
-    config,
+    sessionId: meta.sessionId,
+    model: meta.model,
+    startedAt: meta.startedAt,
+    leadCallsign: meta.leadCallsign,
+    activePreset: meta.activePreset,
+    frequencyMHz: meta.frequencyMHz,
+    frameRateFps: meta.frameRateFps,
+    mediaResolution: meta.mediaResolution,
+    regionCrop: crop
+      ? {
+          enabled: true,
+          x: round2(crop.x),
+          y: round2(crop.y),
+          width: round2(crop.width),
+          height: round2(crop.height),
+        }
+      : {
+          enabled: false,
+          x: 0,
+          y: 0,
+          width: 1,
+          height: 1,
+        },
     transcript: entries.map((e) => ({
-      timestamp: e.timestamp,
-      isoTime: e.isoTime,
+      timestamp: e.isoTime,
       direction: e.direction,
-      callsign: e.callsign,
+      sender: e.callsign,
+      source: inferSource(e),
       text: e.text,
-      kind: e.kind ?? 'voice',
     })),
   };
 }

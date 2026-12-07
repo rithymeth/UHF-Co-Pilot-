@@ -2,10 +2,12 @@ import React from 'react';
 import { Mic, MicOff, Volume2, Waves, AlertTriangle, ShieldAlert } from 'lucide-react';
 import { WaveformScope } from './WaveformScope';
 import type { DspSettings } from '../audio/radioDsp';
+import { VOICE_OPTIONS, type VoiceId } from '../data/presets';
 
 interface RadioDeckPanelProps {
   leadCallsign: string;
   wingmanCallsign: string;
+  voiceName: VoiceId;
   isConnected: boolean;
   isTxActive: boolean;
   isRxActive: boolean;
@@ -18,6 +20,7 @@ interface RadioDeckPanelProps {
   rxAnalyser: AnalyserNode | null;
   theme: 'green' | 'amber';
   isTestingSquelch: boolean;
+  onVoiceChange: (voice: VoiceId) => void;
   onPttStart: () => void;
   onPttEnd: () => void;
   onToggleHotMic: () => void;
@@ -30,6 +33,7 @@ interface RadioDeckPanelProps {
 export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
   leadCallsign,
   wingmanCallsign,
+  voiceName,
   isConnected,
   isTxActive,
   isRxActive,
@@ -42,6 +46,7 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
   rxAnalyser,
   theme,
   isTestingSquelch,
+  onVoiceChange,
   onPttStart,
   onPttEnd,
   onToggleHotMic,
@@ -136,8 +141,10 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
           >
             {isConnected
               ? isTxActive
-                ? 'STREAMING 16 KHZ MONO PCM TO LIVE LINK'
-                : 'HOLD BUTTON OR SPACEBAR · AUTO-INTERRUPTS RX'
+                ? '16 KHZ PCM TX · RELEASE TO SEND ACTIVITY END'
+                : hotMic
+                  ? 'AUTO VAD ARMED (650MS SILENCE) · SPACEBAR OVERRIDES'
+                  : 'MANUAL PTT (INSTANT ACTIVITY END) · AUTO-BARGE-IN'
               : 'CONNECT RADIO ABOVE TO KEY LIVE TRANSMITTER'}
           </span>
         </button>
@@ -212,13 +219,35 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
         )}
       </div>
 
-      {/* Web Audio UHF DSP Controls */}
-      <div className="flex flex-col gap-3 pt-2.5 border-t mt-auto" style={{ borderColor: 'var(--border-panel)' }}>
-        <div className="flex items-center justify-between text-[11px] font-mono-tabular">
+      {/* Web Audio UHF DSP & Voice Controls */}
+      <div className="flex flex-col gap-2.5 pt-2.5 border-t mt-auto" style={{ borderColor: 'var(--border-panel)' }}>
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular">
           <span className="uppercase tracking-wider font-semibold" style={{ color: 'var(--text-primary)' }}>
-            Web Audio UHF DSP Chain
+            UHF DSP &amp; Voice
           </span>
-          <span style={{ color: 'var(--text-muted)' }}>Gated Pink Static</span>
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="voice-select" className="uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+              VOICE
+            </label>
+            <select
+              id="voice-select"
+              value={voiceName}
+              onChange={(e) => onVoiceChange(e.target.value as VoiceId)}
+              aria-label="Co-Pilot Voice"
+              className="px-2 py-0.5 text-[11px] font-mono-tabular font-semibold border cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-inset)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--phosphor)',
+              }}
+            >
+              {VOICE_OPTIONS.map((v) => (
+                <option key={v.id} value={v.id} style={{ backgroundColor: '#0A160E', color: '#E2F8E9' }}>
+                  {v.label} ({v.tone})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="space-y-2.5">
