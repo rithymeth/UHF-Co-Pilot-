@@ -4,8 +4,8 @@ import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
 import type { LiveServerMessage } from '@google/genai';
-import { buildSystemInstruction, getPresetById, sanitizeCallsign } from '../src/data/presets';
-import type { PresetId } from '../src/data/presets';
+import { buildSystemInstruction, getPresetById, sanitizeCallsign } from '../src/data/presets.js';
+import type { PresetId } from '../src/data/presets.js';
 
 
 // Do not initialize the SDK at cold start: Preview may not have a key.
