@@ -19,6 +19,7 @@ interface SensorFeedPanelProps {
   theme: 'green' | 'amber';
   preset: RolePreset;
   onFrameCaptured: (base64Jpeg: string) => void;
+  onFeedActiveChange: (active: boolean) => void;
   onSystemMessage: (msg: string, kind?: 'status' | 'error') => void;
 }
 
@@ -196,6 +197,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
   theme,
   preset,
   onFrameCaptured,
+  onFeedActiveChange,
   onSystemMessage,
 }) => {
   const [isScreenActive, setIsScreenActive] = useState(false);
@@ -232,6 +234,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
   }, [isLiveConnected]);
 
   const activeFeed = isScreenActive || isPatternActive;
+  useEffect(() => { onFeedActiveChange(isScreenActive && !isPatternActive); }, [isScreenActive, isPatternActive, onFeedActiveChange]);
 
   const stopScreenCapture = useCallback(() => {
     if (streamRef.current) {
@@ -317,7 +320,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [isPatternActive, theme]);
 
-  // Frame sampling pipeline at configurable 0.5 / 1.0 / 2.0 FPS
+  // Frame sampling pipeline at configurable 0.5 / 1.0 FPS
   useEffect(() => {
     // Calibration imagery is local only; do not send synthetic frames as live context.
     if (!isScreenActive || isPatternActive || !isLiveConnected) return;
@@ -627,12 +630,12 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
           <span style={{ color: 'var(--text-primary)' }}>{fps.toFixed(1)} FPS</span>
         </div>
         <div
-          className="grid grid-cols-3 border"
+          className="grid grid-cols-2 border"
           style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-inset)' }}
           role="group"
           aria-label="Frame Sample Rate"
         >
-          {([0.5, 1, 2] as FpsOption[]).map((rate) => {
+          {([0.5, 1] as FpsOption[]).map((rate) => {
             const selected = fps === rate;
             return (
               <button
