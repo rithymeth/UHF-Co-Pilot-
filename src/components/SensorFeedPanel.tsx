@@ -319,7 +319,8 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
 
   // Frame sampling pipeline at configurable 0.5 / 1.0 / 2.0 FPS
   useEffect(() => {
-    if (!activeFeed || !isLiveConnected) return;
+    // Calibration imagery is local only; do not send synthetic frames as live context.
+    if (!isScreenActive || isPatternActive || !isLiveConnected) return;
 
     if (!exportCanvasRef.current) {
       exportCanvasRef.current = document.createElement('canvas');
@@ -506,7 +507,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
                 No Cockpit Display Locked
               </p>
               <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                Share your flight simulator window so {preset.callsign} can read your HUD, RWR, and radar scope in real time.
+                Share your simulator window so the selected radio network can describe visible game state.
               </p>
             </div>
           </div>
@@ -656,7 +657,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
       <div className="space-y-2 pt-1 border-t" style={{ borderColor: 'var(--border-panel)' }}>
         <div className="flex items-center justify-between text-[11px] font-mono-tabular">
           <span className="uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            HUD / RWR Region Crop
+            Simulator Display Crop
           </span>
           <span style={{ color: crop ? 'var(--phosphor)' : 'var(--text-muted)' }}>
             {crop ? 'CROPPED' : 'FULL FRAME'}
@@ -732,7 +733,7 @@ export const SensorFeedPanel: React.FC<SensorFeedPanelProps> = ({
         <div className="flex items-center justify-between gap-2">
           <span style={{ color: 'var(--text-muted)' }}>FRAMES SENT</span>
           <span style={{ color: 'var(--text-primary)' }}>
-            {framesSent.toString().padStart(4, '0')} · {isLiveConnected && activeFeed ? 'TX VIDEO' : 'IDLE'}
+            {framesSent.toString().padStart(4, '0')} · {isLiveConnected && isScreenActive && !isPatternActive ? 'TX VIDEO' : 'IDLE'}
           </span>
         </div>
       </div>
