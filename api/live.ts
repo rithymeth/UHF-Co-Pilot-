@@ -1,3 +1,3 @@
-import { createLiveServer } from '../backend/live-server';
+import { createLiveServer } from '../backend/live-server.js';
 
 export default createLiveServer();
