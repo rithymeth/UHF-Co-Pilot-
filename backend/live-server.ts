@@ -4,7 +4,8 @@ import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
 import type { LiveServerMessage } from '@google/genai';
-import { buildSystemInstruction, getPresetById, sanitizeCallsign } from '../src/data/presets.js';
+import { sanitizeCallsign } from '../src/data/presets.js';
+import { buildStationInstruction, normalizeStation, getStationPreset } from '../src/data/playerStations.js';
 import type { PresetId } from '../src/data/presets.js';
 
 
@@ -31,6 +32,7 @@ interface ClientInitMessage {
   presetId: PresetId;
   leadCallsign: string;
   proactiveVideo?: boolean;
+  stationContext?: unknown;
 }
 
 interface ClientAudioMessage {
@@ -75,7 +77,8 @@ export function createLiveServer(): http.Server {
     res.json({
       ok: true,
       transport: 'websocket',
-      liveApiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      liveApiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      stationProtocol: 2,
     });
   });
 
@@ -134,15 +137,16 @@ export function createLiveServer(): http.Server {
         if (typeof msg.presetId !== 'string' || typeof msg.leadCallsign !== 'string') { safeSend(clientWs, { type: 'error', message: 'Invalid session settings.' }); return; }
         initialized = true;
 
-        const preset = getPresetById(msg.presetId);
+        const context = normalizeStation(msg.stationContext);
+        const preset = getStationPreset(context);
         const callsign = sanitizeCallsign(msg.leadCallsign);
-        const systemInstruction = 'For fictional video game simulation only; never provide operational real-world flight or combat guidance. ' + buildSystemInstruction(preset.id, callsign);
         const enableProactive = msg.proactiveVideo !== false;
+        const systemInstruction = buildStationInstruction(context, callsign, enableProactive);
 
         try {
           const liveAi = createLiveClient();
           const connected = await liveAi.live.connect({
-            model: 'gemini-4-live',
+            model: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
               speechConfig: {
@@ -244,11 +248,7 @@ export function createLiveServer(): http.Server {
         } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
           session.sendRealtimeInput({ text: msg.text.trim() });
         } else if (msg.type === 'update_context' && typeof msg.presetId === 'string' && typeof msg.leadCallsign === 'string') {
-          const preset = getPresetById(msg.presetId);
-          const systemInstruction = 'For fictional video game simulation only; never provide operational real-world flight or combat guidance. ' + buildSystemInstruction(preset.id, msg.leadCallsign);
-          if (typeof session.sendContextUpdate === 'function') {
-            session.sendContextUpdate({ systemInstruction });
-          }
+          safeSend(clientWs, { type: 'error', message: 'Reconnect the radio to change player station or callsign.' });
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to transmit to Live API.';
