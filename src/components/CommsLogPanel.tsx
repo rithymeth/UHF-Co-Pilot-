@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, ScrollText, Send, Trash2 } from 'lucide-react';
-import { QUICK_CHIPS, type PresetId, type QuickChip } from '../data/presets';
+import type { QuickChip } from '../data/presets';
 import type { CommsLogEntry } from '../utils/missionLog';
 
 interface CommsLogPanelProps {
   entries: CommsLogEntry[];
-  presetId: PresetId;
+  quickChips: QuickChip[];
   isConnected: boolean;
   onTriggerChip: (chip: QuickChip) => void;
   onSendManualText: (text: string) => void;
@@ -15,7 +15,7 @@ interface CommsLogPanelProps {
 
 export const CommsLogPanel: React.FC<CommsLogPanelProps> = ({
   entries,
-  presetId,
+  quickChips,
   isConnected,
   onTriggerChip,
   onSendManualText,
@@ -62,21 +62,22 @@ export const CommsLogPanel: React.FC<CommsLogPanelProps> = ({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] font-mono-tabular">
           <span className="uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            Quick Context Injectors
+            Station Communications
           </span>
           <span style={{ color: 'var(--text-muted)' }}>
-            {isConnected ? 'ONE-CLICK RX' : 'CONNECT TO SEND'}
+            {isConnected ? 'READY TO TX' : 'CONNECT TO SEND'}
           </span>
         </div>
 
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick Context Prompts">
-          {QUICK_CHIPS.map((chip) => {
-            const isHighlighted = chip.highlightOnPresets?.includes(presetId) ?? false;
+          {quickChips.map((chip) => {
+            const isHighlighted = isConnected;
             return (
               <button
                 key={chip.id}
                 type="button"
                 onClick={() => onTriggerChip(chip)}
+                disabled={!isConnected}
                 data-highlighted={isHighlighted ? 'true' : 'false'}
                 className="px-2.5 py-1.5 text-[11px] font-mono-tabular font-semibold tracking-wider uppercase border transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1"
                 style={{
@@ -165,7 +166,7 @@ export const CommsLogPanel: React.FC<CommsLogPanelProps> = ({
           type="text"
           value={manualText}
           onChange={(e) => setManualText(e.target.value)}
-          placeholder={isConnected ? 'Key text call to wingman...' : 'Connect radio to transmit text...'}
+          placeholder={isConnected ? 'Transmit to active network...' : 'Connect radio to transmit text...'}
           className="flex-1 min-w-0 px-2.5 py-2 text-xs font-mono-tabular border focus-visible:outline-2 focus-visible:outline-offset-1"
           style={{
             backgroundColor: 'var(--bg-inset)',
@@ -175,7 +176,7 @@ export const CommsLogPanel: React.FC<CommsLogPanelProps> = ({
         />
         <button
           type="submit"
-          disabled={!manualText.trim()}
+          disabled={!isConnected || !manualText.trim()}
           aria-label="Send radio text message"
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold tracking-wider uppercase border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           style={{
