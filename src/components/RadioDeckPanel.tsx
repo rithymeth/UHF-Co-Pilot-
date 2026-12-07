@@ -6,6 +6,7 @@ import type { DspSettings } from '../audio/radioDsp';
 interface RadioDeckPanelProps {
   leadCallsign: string;
   wingmanCallsign: string;
+  stationLabel: string;
   isConnected: boolean;
   isTxActive: boolean;
   isRxActive: boolean;
@@ -30,6 +31,7 @@ interface RadioDeckPanelProps {
 export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
   leadCallsign,
   wingmanCallsign,
+  stationLabel,
   isConnected,
   isTxActive,
   isRxActive,
@@ -62,7 +64,7 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <Waves className="w-4 h-4 shrink-0" style={{ color: 'var(--phosphor)' }} aria-hidden="true" />
           <h2 className="font-display text-xs sm:text-sm font-bold tracking-[0.11em] uppercase whitespace-nowrap" style={{ color: 'var(--phosphor)' }}>
-            UHF Transceiver Deck
+            {stationLabel} · RADIO
           </h2>
         </div>
         <span className="text-[11px] font-mono-tabular whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
@@ -73,7 +75,7 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
       {/* Dual Oscilloscope Waveforms */}
       <div className="flex flex-col gap-3">
         <WaveformScope
-          label="TX · LEAD MIC"
+          label="TX · PLAYER MIC"
           sublabel={leadCallsign}
           analyser={txAnalyser}
           active={txLit}
@@ -82,7 +84,7 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
           testId="tx-waveform"
         />
         <WaveformScope
-          label="RX · WINGMAN UHF"
+          label="RX · ACTIVE NET"
           sublabel={wingmanCallsign}
           analyser={rxAnalyser}
           active={isRxActive}
@@ -97,6 +99,7 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
         <button
           type="button"
           data-testid="ptt-button"
+          disabled={!isConnected}
           onPointerDown={(e) => {
             e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -106,7 +109,7 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
           onPointerCancel={() => onPttEnd()}
           onLostPointerCapture={() => onPttEnd()}
           aria-pressed={isTxActive}
-          className="w-full py-5 px-4 border-2 flex flex-col items-center justify-center gap-1 transition-all select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="w-full py-5 px-4 border-2 flex flex-col items-center justify-center gap-1 transition-all select-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2"
           style={{
             backgroundColor: isTxActive
               ? 'var(--alert)'
@@ -172,7 +175,7 @@ export const RadioDeckPanel: React.FC<RadioDeckPanelProps> = ({
           >
             <span className="inline-flex items-center gap-1.5 font-semibold tracking-wider uppercase whitespace-nowrap">
               <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Threat Watch</span>
+              <span>Scene Watch</span>
             </span>
             <span className="text-[11px] font-semibold">{proactiveThreatCallouts ? 'ON' : 'OFF'}</span>
           </button>
