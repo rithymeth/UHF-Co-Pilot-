@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import simulationHandler from './api/simulation';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -98,6 +99,7 @@ function safeSend(ws: WebSocket, payload: Record<string, unknown>): void {
 async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
+  app.post('/api/simulation', (req, res) => { void simulationHandler(req, res); });
 
   app.get('/api/health', (_req, res) => {
     res.json({
